@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { GatewayError, loadConfig, type GatewayConfig } from "./config.ts";
 import { Gateway } from "./gateway.ts";
-import { herdrSocket } from "./herdr-socket.ts";
+import { gatewayHerdr } from "./herdr-core.ts";
 import { StateStore } from "./state.ts";
 
 // Fields worth keeping in the audit log. Commands are kept in full-ish: with exec
@@ -101,7 +101,8 @@ async function main() {
   if (process.env.SSH_ORIGINAL_COMMAND) {
     audit(cfg, { op: "ssh_command_ignored", ok: true, command: process.env.SSH_ORIGINAL_COMMAND.slice(0, 200) });
   }
-  const gateway = new Gateway(cfg, herdrSocket(cfg.herdrSocketPath));
+  // Ghostty's herdr and the native Herdr app's core, as one Herdr (herdr-core.ts).
+  const gateway = new Gateway(cfg, gatewayHerdr(cfg));
   // Room for a write_file of maxFileBytes after JSON escaping.
   const maxLine = Math.max(256 * 1024, cfg.maxFileBytes * 2 + 64 * 1024);
 

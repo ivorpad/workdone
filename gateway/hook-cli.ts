@@ -16,6 +16,13 @@ const OPS: Record<string, string> = { SessionStart: "hook_hello", UserPromptSubm
 // Herdr's name for the agent, which the gateway compares with the pane's agent.
 const KINDS = new Set(["claude", "codex"]);
 
+// The pane the hook runs in: Herdr's, else the native Herdr app's terminal as the gateway
+// names it (hc:<address>, herdr-core.ts). hc doesn't pass HERDR_PANE_ID into its terminals.
+export function hookPane(env: Record<string, string | undefined> = process.env): string {
+  if (env.HERDR_PANE_ID) return env.HERDR_PANE_ID;
+  return env.HC_TERMINAL_ID ? `hc:${env.HC_TERMINAL_ID}` : "";
+}
+
 export function hookRequest(event: string, input: any, paneId: string, kind = "claude"): { op: string; params: Record<string, unknown> } | null {
   const op = OPS[event];
   if (!op || typeof input?.session_id !== "string" || !KINDS.has(kind)) return null;
@@ -44,7 +51,7 @@ export function hookOutput(event: string, reply: string): string {
 if (import.meta.main) {
   try {
     const event = process.argv[2] ?? "";
-    const paneId = process.env.HERDR_PANE_ID ?? "";
+    const paneId = hookPane();
     const req = hookRequest(event, JSON.parse((await Bun.stdin.text()) || "{}"), paneId, process.argv[3] || "claude");
     if (req) {
       const launcher = process.env.HERDR_GATEWAY_LAUNCHER ?? resolve(dirname(import.meta.path), "herdr-gateway-launcher.sh");

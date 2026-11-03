@@ -14,7 +14,7 @@ function parseTerminalApp(v: unknown): string | null {
   return v;
 }
 
-export const GATEWAY_VERSION = "0.21.0";
+export const GATEWAY_VERSION = "0.22.0";
 
 export const TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}$/;
 export const AGENT_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -48,6 +48,9 @@ export interface RepoConfig {
 
 export interface GatewayConfig {
   herdrSocketPath: string;
+  // The native Herdr app's core (herdr-core, hc-socket.ts): a socket path, undefined to find
+  // the default core's on each call, null when "herdrCore": false turns it off.
+  hcSocketPath?: string | null;
   allowedRoots: string[];
   repos: Record<string, RepoConfig>;
   // Where new worktrees go, as <worktreeRoot>/<repo key>/<branch>, inside allowedRoots.
@@ -223,6 +226,7 @@ export function loadConfig(raw: unknown): GatewayConfig {
   const envShell = process.env.SHELL?.startsWith("/") ? process.env.SHELL : "/bin/sh";
   return {
     herdrSocketPath: expandHome(c.herdrSocketPath ?? "~/.config/herdr/herdr.sock"),
+    hcSocketPath: c.herdrCore === false ? null : typeof c.hcSocketPath === "string" ? expandHome(c.hcSocketPath) : undefined,
     allowedRoots,
     repos,
     worktreeRoot,

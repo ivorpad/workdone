@@ -264,6 +264,8 @@ export class Gateway {
           platform: process.platform,
           herdr_version: pong.version,
           herdr_protocol: pong.protocol,
+          // The native Herdr app's core on this machine ({version, core, live}), null when none runs (herdr-core.ts).
+          herdr_core: pong.herdr_core ?? null,
           allowed_roots: cfg.allowedRoots,
           repos: Object.keys(cfg.repos),
           agent_kinds: cfg.agentKinds,

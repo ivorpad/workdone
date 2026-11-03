@@ -22,6 +22,7 @@ import { keepMessage, readMessage } from "./messages.ts";
 import { optStr, str, type Params } from "./params.ts";
 import { seenState } from "./state.ts";
 import { watchInfo } from "./views.ts";
+import { isHcId } from "./herdr-core.ts";
 
 // Set by stamped() on the params of a call from outside: who sent the text and the footer
 // it carries, so the send can leave the footer off where a hook will say it instead.
@@ -70,6 +71,9 @@ export interface HookPane {
   last_prompt_at?: string;
   // A marker went unmatched: the hook is not working in this session, so the footer is back until the next hello.
   failed_at?: string;
+  // A native Herdr app terminal (herdr-core.ts): its foreground process when it said hello.
+  // hc knows no sessions, so this session is the terminal's only while that process runs.
+  pid?: number;
 }
 
 // A marker never matched is dropped after this (the prompt was mangled, or never submitted).
@@ -236,11 +240,14 @@ export function hookOps(g: Gateway) {
       const sid = session(params);
       const kind = optStr(params, "kind") ?? "claude";
       const now = Date.now();
+      const pid = isHcId(paneId) ? (await g.herdr("pane.get", { pane_id: paneId }).catch(() => null))?.pane?.hc?.pid : null;
       const { h, gone } = g.state.updateHooks((all) => {
         // Panes quiet this long are closed or idle for good (Herdr never reuses a pane ID).
         const gone = Object.keys(all).filter((p) => p !== paneId && now - Math.max(Date.parse(all[p]!.hello_at), Date.parse(all[p]!.last_prompt_at ?? "") || 0) > STALE_MS);
         for (const p of gone) delete all[p];
-        return { h: entry(all, paneId, sid, kind, true), gone };
+        const h = entry(all, paneId, sid, kind, true);
+        if (typeof pid === "number") h.pid = pid;
+        return { h, gone };
       });
       for (const p of gone) syncFlag(g.cfg.stateDir, p, undefined, now);
       syncFlag(g.cfg.stateDir, paneId, h, now);

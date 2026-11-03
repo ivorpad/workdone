@@ -21,6 +21,7 @@ import { StateStore } from "./state.ts";
 import { lastLines, resultView, textOf } from "./views.ts";
 import { dispatchSlice, INTENT, sendOutcome } from "./coord-ops.ts";
 import { markSend, PROVENANCE, unstamp, type Provenance } from "./hooks.ts";
+import { isHcId } from "./herdr-core.ts";
 
 // Pauses between keys, around typed text, and before reading the result. Tests set them to 0.
 export const timing = { key: 250, text: 450, settle: 1500 };
@@ -73,6 +74,11 @@ async function press(herdr: HerdrCall, paneId: string, keys: string[]) {
 
 async function type(herdr: HerdrCall, paneId: string, text: string) {
   await Bun.sleep(timing.text);
+  // The native app's terminals take text only with its Enter, in one step (herdr-core.ts).
+  if (text && isHcId(paneId)) {
+    await herdr("pane.send_input", { pane_id: paneId, text, keys: ["enter"] });
+    return;
+  }
   if (text) {
     await herdr("pane.send_input", { pane_id: paneId, text });
     await Bun.sleep(timing.text);
@@ -273,8 +279,10 @@ export function answerOps(g: Gateway): Record<string, Op> {
       const dispatch = prepared;
       const typed = dispatch ? oneLine(`${text} ${dispatch.slice}`) : text;
       const unmark = marking.mark(typed);
+      // A native app terminal gets the text and its first enter in one step (herdr-core.ts).
+      const hc = isHcId(agent.pane_id);
       try {
-        await g.herdr("pane.send_input", { pane_id: agent.pane_id, text: typed });
+        await g.herdr("pane.send_input", { pane_id: agent.pane_id, text: typed, ...(hc ? { keys: ["enter"] } : {}) });
       } catch (err) {
         drop();
         unmark();
@@ -285,7 +293,7 @@ export function answerOps(g: Gateway): Record<string, Op> {
       try {
         await Bun.sleep(timing.text);
         const enters = STEER_ENTERS[agent.agent] ?? 1;
-        for (let i = 0; i < enters; i++) {
+        for (let i = hc ? 1 : 0; i < enters; i++) {
           await press(g.herdr, agent.pane_id, ["enter"]);
           if (i + 1 < enters) await Bun.sleep(timing.text);
         }

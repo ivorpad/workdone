@@ -1,0 +1,194 @@
+// The native Herdr app's terminals (herdr-core, `hc`) next to Ghostty's herdr behind one
+// HerdrCall: a fake hc core on a real Unix socket, speaking JSON-RPC as hc 0.1.17 does,
+// and a Herdr in memory.
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { timing } from "../gateway/answer-ops.ts";
+import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { Gateway } from "../gateway/gateway.ts";
+import { bothHerdrs, coreHerdr, hcRecord } from "../gateway/herdr-core.ts";
+import { hcClient } from "../gateway/hc-socket.ts";
+
+timing.key = timing.text = timing.settle = 0;
+const screen = (name: string) => readFileSync(join(import.meta.dir, "fixtures/screens", `${name}.txt`), "utf8");
+
+const dirs: string[] = [];
+const servers: Array<{ stop(force?: boolean): void }> = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.stop(true);
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const tmp = () => {
+  const d = mkdtempSync(join(tmpdir(), "hc-"));
+  dirs.push(d);
+  return d;
+};
+
+const claude = () => ({
+  address: "t11", state: "live", pid: 4200, cwd: "/srv/allowed", title: "Fix the login", turn: 3, status_ms: 1000,
+  foreground: { argv: ["claude", "--effort", "max"], cwd: "/srv/allowed/app", name: "2.1.317", pid: 4242 },
+  labels: { "herdr.space": "sp1", "herdr.tab": "tb1", where: "app / fix" },
+  status: { app: "claude-code", state: "working", msg: "Reading x.ts" },
+});
+
+// hc's side: one JSON-RPC request per line, answered from terminals; every request is kept.
+function fakeCore(terminals: any[], screens: Record<string, string> = {}) {
+  const path = join(tmp(), "hc.sock");
+  const got: any[] = [];
+  const find = (name: string) => terminals.find((t) => t.address === name || t.name === name);
+  const answer = (req: any): { result?: unknown; error?: unknown } => {
+    const p = req.params ?? {};
+    const notFound = { error: { code: -32000, message: `no terminal "${p.terminal}"`, data: { kind: "not_found" } } };
+    switch (req.method) {
+      case "server.status":
+        return { result: { version: "0.1.17", core: { id: "c0re", name: "macbook" }, live: terminals.length } };
+      case "terminal.list":
+        return { result: { terminals, machines: [] } };
+      case "terminal.get":
+        return find(p.terminal) ? { result: find(p.terminal) } : notFound;
+      case "terminal.read":
+        return find(p.terminal) ? { result: { text: screens[p.terminal] ?? "", how: "screen", complete: true } } : notFound;
+      case "terminal.send": {
+        const t = find(p.terminal);
+        if (!t) return notFound;
+        if (t.status?.state === "blocked" && !p.force) return { error: { code: -32000, message: `${p.terminal} is blocked (permission)`, data: { kind: "blocked" } } };
+        return { result: { started: true, status: t.status?.state ?? null, turn: t.turn } };
+      }
+      case "terminal.keys": {
+        const t = find(p.terminal);
+        if (!t) return notFound;
+        // A menu answered: the agent works again.
+        if (t.status?.state === "blocked") {
+          t.status = { app: "claude-code", state: "working" };
+          screens[p.terminal] = screen("claude-steer");
+        }
+        return { result: { status: t.status?.state ?? null, turn: t.turn } };
+      }
+      default:
+        return { error: { code: -32601, message: "no such method", data: { kind: "invalid_params" } } };
+    }
+  };
+  servers.push(Bun.listen<{ buf: Buffer }>({
+    unix: path,
+    socket: {
+      open(s) {
+        s.data = { buf: Buffer.alloc(0) };
+      },
+      data(s, chunk) {
+        s.data.buf = Buffer.concat([s.data.buf, chunk]);
+        let nl: number;
+        while ((nl = s.data.buf.indexOf(0x0a)) >= 0) {
+          const req = JSON.parse(s.data.buf.subarray(0, nl).toString("utf8"));
+          s.data.buf = s.data.buf.subarray(nl + 1);
+          got.push(req);
+          s.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, ...answer(req) }) + "\n");
+        }
+      },
+    },
+  }));
+  return { path, got, screens };
+}
+
+// Ghostty's herdr, in memory: one Claude agent at w1:p1, or not running at all.
+function fakeHerdr(state: { status: string; down?: boolean }): HerdrCall {
+  const agent = () => ({ pane_id: "w1:p1", agent: "claude", agent_status: state.status, name: "fixer", cwd: "/srv/allowed/app", foreground_cwd: "/srv/allowed/app" });
+  return async (method, params) => {
+    if (state.down) throw new GatewayError("herdr_unavailable", "connect ENOENT", { unsent: true });
+    switch (method) {
+      case "agent.list":
+        return { agents: [agent()] };
+      case "pane.list":
+        return { panes: [agent()] };
+      case "agent.get":
+        if (params.target !== "w1:p1" && params.target !== "fixer") throw new GatewayError("agent_not_found", `agent target ${params.target} not found`);
+        return { agent: agent() };
+      case "agent.read":
+        return { read: { text: "" } };
+      default:
+        return {};
+    }
+  };
+}
+
+function gateway(herdr: HerdrCall) {
+  const state = tmp();
+  return { state, gw: new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state] }), herdr) };
+}
+
+describe("the native app's terminals as Herdr panes", () => {
+  test("its agents join Herdr's; other machines' terminals, finished ones, a shell under a stale status and an attached herdr pane do not", async () => {
+    const core = fakeCore([
+      claude(),
+      // Claude exited and left its last report: the shell in the foreground decides.
+      { address: "t12", state: "live", pid: 4300, cwd: "/srv/allowed", foreground: { argv: ["/bin/zsh", "-l"], cwd: "/srv/allowed/app", name: "zsh", pid: 4300 }, labels: {}, status: { app: "claude-code", state: "idle" }, turn: 1 },
+      // A Ghostty herdr pane shown in the app through `herdr terminal attach`: that herdr reports its agent.
+      { ...claude(), address: "t13", foreground: { argv: ["/opt/homebrew/bin/herdr", "terminal", "attach", "term_65f5f05f968d7e9"], cwd: "/srv/allowed/app", name: "herdr", pid: 4400 } },
+      // The Mac's core lists the machines it dials too: their gateways report those.
+      { ...claude(), address: "ovh/t1" },
+      { ...claude(), address: "t9", state: "finished" },
+    ]);
+    const { gw } = gateway(bothHerdrs(fakeHerdr({ status: "idle" }), coreHerdr(hcClient(core.path))));
+    const agents = ((await gw.handle("list_agents", {})) as any).agents;
+    expect(agents.map((a: any) => a.pane_id)).toEqual(["w1:p1", "hc:t11"]);
+    expect(agents[1]).toMatchObject({ agent: "claude", status: "working", cwd: "/srv/allowed/app", label: "app / fix", title: "Fix the login", workspace_id: "hc:sp1" });
+    const panes = ((await gw.handle("list_panes", {})) as any).panes;
+    expect(panes.map((p: any) => [p.pane_id, p.agent])).toEqual([["w1:p1", "claude"], ["hc:t11", "claude"], ["hc:t12", null], ["hc:t13", null]]);
+    // A target is routed by its ID: an hc ID never reaches Herdr.
+    expect(((await gw.handle("get_agent", { target: "hc:t11" })) as any).pane_id).toBe("hc:t11");
+    await expect(gw.handle("get_agent", { target: "hc:t12" })).rejects.toMatchObject({ code: "agent_not_found" });
+  });
+
+  test("a Herdr that does not answer leaves its watched agents watched, not gone", async () => {
+    const herdrState = { status: "idle", down: false };
+    const core = fakeCore([claude()]);
+    let coreUp = false;
+    const client = hcClient(core.path);
+    const flaky = { ...client, call: (m: string, p: Record<string, unknown>, t?: number) => (coreUp ? client.call(m, p, t) : Promise.reject(new GatewayError("herdr_unavailable", "connect ENOENT", { absent: true }))) };
+    const { gw, state } = gateway(bothHerdrs(fakeHerdr(herdrState), coreHerdr(flaky)));
+    const since = new Date(Date.now() - 60_000).toISOString();
+    writeFileSync(join(state, "watch.json"), JSON.stringify({
+      "w1:p1": { name: "fixer", cwd: "/srv/allowed/app", since, last_status: "working" },
+      "hc:t11": { name: null, cwd: "/srv/allowed/app", since, last_status: "working", kind: "claude" },
+    }));
+    // hc down: Herdr's agent finished, and hc's is not reported at all.
+    const first: any = await gw.handle("watch_poll", {});
+    expect(first.messages).toEqual(["fixer finished in app"]);
+    expect(Object.keys(JSON.parse(readFileSync(join(state, "watch.json"), "utf8")))).toEqual(["hc:t11"]);
+    // Herdr down, hc back: hc's agent is still working, and nothing is said of it.
+    herdrState.down = true;
+    coreUp = true;
+    expect(((await gw.handle("watch_poll", {})) as any).messages).toEqual([]);
+    // Both down: the pass fails, as with Herdr alone.
+    coreUp = false;
+    await expect(gw.handle("watch_poll", {})).rejects.toMatchObject({ code: "herdr_unavailable" });
+  });
+
+  test("steering pastes the text once, with its Enter: no second Enter that could answer a menu", async () => {
+    const core = fakeCore([claude()], { t11: screen("claude-steer") });
+    const { gw } = gateway(bothHerdrs(fakeHerdr({ status: "idle" }), coreHerdr(hcClient(core.path))));
+    expect(await gw.handle("steer_agent", { target: "hc:t11", text: "Also check the Cursor path" })).toMatchObject({ steered: true });
+    const typed = core.got.filter((r) => r.method === "terminal.send" || r.method === "terminal.keys");
+    expect(typed.map((r) => [r.method, r.params])).toEqual([["terminal.send", { terminal: "t11", text: "Also check the Cursor path", force: true }]]);
+  });
+
+  test("a menu: a prompt is refused, and the answer goes as the option's key", async () => {
+    const t = { ...claude(), status: { app: "claude-code", state: "blocked", kind: "permission" } };
+    const core = fakeCore([t], { t11: screen("claude-perm") });
+    const { gw } = gateway(bothHerdrs(fakeHerdr({ status: "idle" }), coreHerdr(hcClient(core.path))));
+    expect(await gw.handle("get_agent", { target: "hc:t11" })).toMatchObject({ status: "blocked", attention: "dialog" });
+    await expect(gw.handle("prompt_agent", { target: "hc:t11", text: "go on" })).rejects.toMatchObject({ code: "agent_blocked" });
+    expect(await gw.handle("answer_agent", { target: "hc:t11", option: 1 })).toMatchObject({ answered: { options: [1], labels: ["Yes"] } });
+    expect(core.got.filter((r) => r.method === "terminal.keys").map((r) => r.params.keys)).toEqual([["1"]]);
+  });
+});
+
+describe("the session hc doesn't know", () => {
+  test("the hook's session belongs to the process that said hello, not to a later one in the terminal", () => {
+    const said = () => ({ session: "6f1c2e0a-1b2c-4d3e-8f90-123456789abc", kind: "claude", pid: 4242 });
+    expect(hcRecord(claude(), said).agent_session).toMatchObject({ kind: "id", value: said().session });
+    const restarted = { ...claude(), foreground: { ...claude().foreground, pid: 5555 } };
+    expect(hcRecord(restarted, said).agent_session).toBeUndefined();
+  });
+});

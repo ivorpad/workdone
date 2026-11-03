@@ -19,7 +19,14 @@ export function agentView(a: any) {
     state_change_seq: typeof a.state_change_seq === "number" ? a.state_change_seq : null,
     // The pane Herdr has focused: what the owner sees on that machine's screen.
     ...(a.focused ? { focused: true } : {}),
+    ...hcView(a),
   };
+}
+
+// A native Herdr app terminal (herdr-core.ts): its address and core, to act on it with hc,
+// and what the agent itself says it is doing.
+function hcView(r: any) {
+  return r?.hc ? { hc: { address: r.hc.address ?? null, core: r.hc.core ?? null, says: r.hc.says ?? null } } : {};
 }
 
 export function paneView(p: any) {
@@ -33,6 +40,7 @@ export function paneView(p: any) {
     workspace_id: p.workspace_id,
     tab_id: p.tab_id,
     ...(p.focused ? { focused: true } : {}),
+    ...hcView(p),
   };
 }
 

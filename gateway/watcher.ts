@@ -20,7 +20,7 @@ import { currentTaskBinding, runEnded } from "./coord.ts";
 import { notifyTransitions } from "./coord-ops.ts";
 import { GatewayError, loadConfig, paneInScope, type GatewayConfig, type HerdrCall } from "./config.ts";
 import { subscriberOf, type Subscription } from "./herdr-events.ts";
-import { herdrSocket } from "./herdr-socket.ts";
+import { gatewayHerdr, isHcId } from "./herdr-core.ts";
 import { MESSAGE_CHARS, tryKeep } from "./messages.ts";
 import { hookFinal } from "./hooks.ts";
 import { showWatched } from "./sidebar.ts";
@@ -278,7 +278,11 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
   if (Object.keys(watched).length === 0 && !initial.told.length) return { messages: [], remaining: 0, reports: [] };
   // Objective-only transitions need no worker or live Herdr session.
   const needsAgents = Object.keys(watched).length > 0 || initial.told.some(t => !t.objective && !t.from);
-  const agents: any[] = needsAgents ? (await herdr("agent.list", {})).agents ?? [] : [];
+  const listing = needsAgents ? await herdr("agent.list", {}) : null;
+  const agents: any[] = listing?.agents ?? [];
+  // A Herdr that did not answer this pass (herdr-core.ts lists Ghostty's herdr and the native
+  // app's core): its agents are unseen, not gone, so nothing is decided about them.
+  const unseen = new Set<string>(Array.isArray(listing?.unavailable) ? listing.unavailable : []);
   // An agent that moved outside the allowed roots is gone, as it is for every other op.
   const byPane = new Map(agents.filter((a) => paneInScope(a, cfg.allowedRoots)).map((a) => [a.pane_id, a]));
   // The kind of every agent Herdr lists, in scope or not, so one that moved out can be
@@ -286,6 +290,7 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
   const listed = new Map(agents.map((a) => [a.pane_id, a.agent]));
   const decided: Array<{ paneId: string; w: Watched; agent: any; d: Decision; menu: Dialog | null; approved: Approval[]; bg: { pid: number; stopped: boolean } | null; left: boolean }> = [];
   for (const [paneId, w] of Object.entries(watched)) {
+    if (unseen.has(isHcId(paneId) ? "hc" : "herdr")) continue;
     let agent = byPane.get(paneId);
     const left = !agent && listed.has(paneId) && (!w.kind || listed.get(paneId) === w.kind);
     const workingBeforeApproval = agent?.agent_status === "working";
@@ -529,7 +534,7 @@ if (import.meta.main) {
   for (;;) {
     try {
       const cfg = loadGatewayConfig();
-      const { messages } = await pollWatched(cfg, herdrSocket(cfg.herdrSocketPath), Date.now());
+      const { messages } = await pollWatched(cfg, gatewayHerdr(cfg), Date.now());
       for (const m of messages) {
         await sendNotification(cfg, m).then(
           () => log("notified", { message: m }),
