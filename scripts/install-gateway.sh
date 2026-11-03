@@ -46,13 +46,16 @@ elif ! command -v jq >/dev/null 2>&1; then
   echo "no jq here: add workdone-hook to $settings by hand (SessionStart, UserPromptSubmit, Stop)" >&2
 else
   [ -e "$settings" ] || printf '{}\n' > "$settings"
-  # Drop any earlier workdone-hook entries, then add one per event.
+  # An event that already runs this exact command keeps its list as it is. Otherwise drop
+  # any earlier workdone-hook entries and add one at the end.
   next=$(jq --arg hook "$hook" '
     def mine: (.hooks // []) | any(.command? // "" | contains("workdone-hook"));
+    def has($cmd): (.hooks // []) | any(.command? == $cmd);
     def entry($event; $timeout): { hooks: [{ type: "command", command: "\($hook) \($event)", timeout: $timeout }] };
     .hooks //= {}
     | reduce (["SessionStart", 10], ["UserPromptSubmit", 10], ["Stop", 10]) as [$e, $t] (.;
-        .hooks[$e] = ([(.hooks[$e] // [])[] | select(mine | not)] + [entry($e; $t)]))
+        if any((.hooks[$e] // [])[]; has("\($hook) \($e)")) then .
+        else .hooks[$e] = ([(.hooks[$e] // [])[] | select(mine | not)] + [entry($e; $t)]) end)
   ' "$settings") || { echo "could not read $settings as JSON: hooks not added" >&2; next=""; }
   if [ -n "$next" ] && [ "$next" != "$(jq . "$settings")" ]; then
     cp -p "$settings" "$settings.bak-workdone-$(date +%Y%m%d%H%M%S)"
@@ -63,7 +66,8 @@ fi
 
 # The same for Codex, in ~/.codex/hooks.json. Codex runs a hook only once someone trusts it
 # (/hooks in Codex), by its position in the file: so the entries go at the end of each
-# event, where they move no hook already trusted. Until trusted, Codex panes keep the footer.
+# event, where they move no hook already trusted, and an entry already there stays where it
+# is, since moving it asks for the review again. Until trusted, Codex panes keep the footer.
 codex_hooks="$HOME/.codex/hooks.json"
 if [ -n "${WORKDONE_NO_CODEX_HOOKS:-}" ] || [ ! -d "$HOME/.codex" ]; then
   :
@@ -73,10 +77,12 @@ else
   [ -e "$codex_hooks" ] || printf '{"hooks":{}}\n' > "$codex_hooks"
   next=$(jq --arg hook "$hook" '
     def mine: (.hooks // []) | any(.command? // "" | contains("workdone-hook"));
+    def has($cmd): (.hooks // []) | any(.command? == $cmd);
     def entry($event): { hooks: [{ type: "command", command: "\($hook) \($event) codex", timeout: 10 }] };
     .hooks //= {}
     | reduce ("SessionStart", "UserPromptSubmit", "Stop") as $e (.;
-        .hooks[$e] = ([(.hooks[$e] // [])[] | select(mine | not)] + [entry($e)]))
+        if any((.hooks[$e] // [])[]; has("\($hook) \($e) codex")) then .
+        else .hooks[$e] = ([(.hooks[$e] // [])[] | select(mine | not)] + [entry($e)]) end)
   ' "$codex_hooks") || { echo "could not read $codex_hooks as JSON: Codex hooks not added" >&2; next=""; }
   if [ -n "$next" ] && [ "$next" != "$(jq . "$codex_hooks")" ]; then
     cp -p "$codex_hooks" "$codex_hooks.bak-workdone-$(date +%Y%m%d%H%M%S)"
