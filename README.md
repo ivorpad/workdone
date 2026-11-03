@@ -118,8 +118,11 @@ Each gateway rereads `gateway.json` on every call, so a capability turned off ta
 | `allowRawPaneRun` | `run_command_in_pane`, `send_pane_input` |
 | `allowCloseAny` | `close` on panes, tabs and workspaces the bridge did not create |
 | `allowWorktreeRemove` | `remove_worktree` |
+| `allowWebhookSend` | `send_webhook` to the gateway's `webhooks` |
 
 With `allowExec` on, the allowed roots stop being a boundary for anything but the file tools: a command can `cd` anywhere the user can.
+
+`send_webhook` POSTs a JSON object to a webhook in the gateway's `webhooks` block, for example a Cursor automation trigger: `"webhooks": {"cursorbot": {"description": "...", "url": "https://...", "authorizationFile": "~/.config/herdr-chatgpt/webhooks/cursorbot.token"}}`. The token file holds the bearer token alone (mode 600). The gateway reads its config on every call, so a webhook added there is live at once. It sends from the gateway's machine, not from herdr-mcp, whose egress is pinned to fixed addresses. Redirects are refused, the timeout is 10 s, and the answer comes back truncated to 4000 characters. `bridge_status` lists names and descriptions, never the URL.
 
 `autoApprove` is on unless set to `false`: it enables automatic menu approval according to each agent's effective policy, and `bridge_status` shows it as `capabilities.auto_approve`.
 

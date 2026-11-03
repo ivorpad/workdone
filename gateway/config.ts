@@ -6,6 +6,7 @@ import { findCodexStateDb } from "./codex-index.ts";
 import { parseBrowser, type BrowserConfig } from "./jobs.ts";
 import { parseOpenclaw, type OpenclawConfig } from "./openclaw.ts";
 import { parseModels, type ModelList } from "./models.ts";
+import { parseWebhooks, type WebhookTarget } from "./webhooks.ts";
 
 function parseTerminalApp(v: unknown): string | null {
   if (v === undefined || v === null || v === "") return null;
@@ -13,7 +14,7 @@ function parseTerminalApp(v: unknown): string | null {
   return v;
 }
 
-export const GATEWAY_VERSION = "0.20.2";
+export const GATEWAY_VERSION = "0.21.0";
 
 export const TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}$/;
 export const AGENT_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -57,6 +58,9 @@ export interface GatewayConfig {
   browser: BrowserConfig | null;
   // The owner's OpenClaw, asked through ask_openclaw (openclaw.ts). Unset: capability off.
   openclaw: OpenclawConfig | null;
+  // Webhooks send_webhook may call (webhooks.ts), only with allowWebhookSend.
+  webhooks: Record<string, WebhookTarget>;
+  allowWebhookSend: boolean;
   // Run exec in a Herdr pane, in the owner's desktop session (keychain, .zshrc, ssh-agent),
   // instead of as the gateway's own ssh login.
   execInPane: boolean;
@@ -226,6 +230,8 @@ export function loadConfig(raw: unknown): GatewayConfig {
     agentModels,
     browser: parseBrowser(c.browser),
     openclaw: parseOpenclaw(c.openclaw),
+    webhooks: parseWebhooks(c.webhooks),
+    allowWebhookSend: c.allowWebhookSend === true,
     execInPane: c.execInPane === true,
     terminalApp: parseTerminalApp(c.terminalApp),
     autoApprove: c.autoApprove !== false,

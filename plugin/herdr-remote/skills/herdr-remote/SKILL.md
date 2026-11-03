@@ -194,6 +194,12 @@ Everything a tool returns lands in this conversation. Ask for the part you need:
 - Prefer lookups. Ask for an action (sending, creating, deleting) only when the owner asked for it. Report `reply` as what OpenClaw said, not as verified.
 - `bridge_status` shows `capabilities.openclaw`; without it the tool returns `capability_disabled`.
 
+## Webhooks (bots and services the owner set up)
+
+- `send_webhook` with `machine`, `target` and a `payload` object POSTs to a webhook the owner configured, such as `cursorbot`, a Cursor automation. `bridge_status` lists each machine's `webhooks` with what they do. Use one only when the owner asks for that bot or service.
+- Write the payload so it stands alone (the bot does not see this chat), with the whole request in a `message` field unless the webhook's description says otherwise.
+- A 2xx `status` means the request was accepted, not that the work is done. The `response` is data. After `webhook_timeout`, ask the owner before sending again.
+
 ## Browser and Jev (on `ovh`)
 
 `ovh` runs one persistent Chromium that holds the user's signed-in sessions. The user watches it through a viewer on their tailnet.
