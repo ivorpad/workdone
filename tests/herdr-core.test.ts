@@ -2,13 +2,15 @@
 // HerdrCall: a fake hc core on a real Unix socket, speaking JSON-RPC as hc 0.1.17 does,
 // and a Herdr in memory.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
 import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
-import { bothHerdrs, coreHerdr, hcRecord } from "../gateway/herdr-core.ts";
+import { bothHerdrs } from "../gateway/both-herdrs.ts";
+import { addWorktree, listWorktrees } from "../gateway/git-worktrees.ts";
+import { coreHerdr, hcRecord } from "../gateway/herdr-core.ts";
 import { hcClient } from "../gateway/hc-socket.ts";
 
 timing.key = timing.text = timing.settle = 0;
@@ -34,9 +36,11 @@ const claude = () => ({
 });
 
 // hc's side: one JSON-RPC request per line, answered from terminals; every request is kept.
-function fakeCore(terminals: any[], screens: Record<string, string> = {}) {
+// doc is the app's layout document; a terminal it starts runs a shell until a CLI is typed in.
+function fakeCore(terminals: any[], screens: Record<string, string> = {}, opts: { doc?: unknown } = {}) {
   const path = join(tmp(), "hc.sock");
   const got: any[] = [];
+  let next = 20;
   const find = (name: string) => terminals.find((t) => t.address === name || t.name === name);
   const answer = (req: any): { result?: unknown; error?: unknown } => {
     const p = req.params ?? {};
@@ -54,8 +58,43 @@ function fakeCore(terminals: any[], screens: Record<string, string> = {}) {
         const t = find(p.terminal);
         if (!t) return notFound;
         if (t.status?.state === "blocked" && !p.force) return { error: { code: -32000, message: `${p.terminal} is blocked (permission)`, data: { kind: "blocked" } } };
+        // Typed at a shell's prompt: the CLI starts and reports itself ready.
+        if (t.foreground?.name === "zsh" && /^claude\b/.test(p.text)) {
+          t.foreground = { argv: p.text.split(" "), cwd: t.cwd, name: "2.1.317", pid: t.pid + 1 };
+          t.status = { app: "claude-code", state: "idle" };
+        }
         return { result: { started: true, status: t.status?.state ?? null, turn: t.turn } };
       }
+      case "terminal.run": {
+        const t = { address: `t${next++}`, state: "live", pid: 5000 + next, cwd: p.cwd, labels: { ...(p.labels ?? {}) }, name: p.name ?? null, foreground: { argv: ["/bin/zsh", "-l"], cwd: p.cwd, name: "zsh", pid: 5000 + next }, status: null, turn: 0 };
+        terminals.push(t);
+        return { result: t };
+      }
+      case "terminal.label": {
+        const t = find(p.terminal);
+        if (!t) return notFound;
+        for (const [k, v] of Object.entries(p.labels ?? {})) v === "" ? delete t.labels[k] : (t.labels[k] = v);
+        return { result: {} };
+      }
+      case "terminal.wait": {
+        const t = find(p.terminal);
+        return t ? { result: { ended: true, reason: "status", status: t.status?.state ?? null, terminal: p.terminal, turn: t.turn } } : notFound;
+      }
+      case "terminal.kill": {
+        const t = find(p.terminal);
+        if (!t) return notFound;
+        t.state = "finished";
+        return { result: { exit_code: null } };
+      }
+      case "terminal.rm": {
+        const i = terminals.findIndex((t) => t.address === p.terminal);
+        if (i >= 0) terminals.splice(i, 1);
+        return { result: {} };
+      }
+      case "doc.get":
+        return { result: { value: opts.doc ?? null, version: opts.doc ? 1 : 0 } };
+      case "machine.exec":
+        return { result: { code: 0, signal: null, stdout: Buffer.from("hi\n").toString("base64"), stderr: "", truncated: false, timed_out: false, ms: 5 } };
       case "terminal.keys": {
         const t = find(p.terminal);
         if (!t) return notFound;
@@ -112,9 +151,9 @@ function fakeHerdr(state: { status: string; down?: boolean }): HerdrCall {
   };
 }
 
-function gateway(herdr: HerdrCall) {
+function gateway(herdr: HerdrCall, extra: Record<string, unknown> = {}) {
   const state = tmp();
-  return { state, gw: new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state] }), herdr) };
+  return { state, gw: new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], ...extra }), herdr) };
 }
 
 describe("the native app's terminals as Herdr panes", () => {
@@ -190,5 +229,79 @@ describe("the session hc doesn't know", () => {
     expect(hcRecord(claude(), said).agent_session).toMatchObject({ kind: "id", value: said().session });
     const restarted = { ...claude(), foreground: { ...claude().foreground, pid: 5555 } };
     expect(hcRecord(restarted, said).agent_session).toBeUndefined();
+  });
+});
+
+describe("a machine without Ghostty's herdr: the native app does its part", () => {
+  const down = () => fakeHerdr({ status: "idle", down: true });
+  const run = (cwd: string, ...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  };
+
+  test("exec runs through the app's core in the owner's login shell, and bridge_status says so", async () => {
+    const root = realpathSync(tmp());
+    const core = fakeCore([]);
+    const { gw } = gateway(bothHerdrs(down(), coreHerdr(hcClient(core.path))), { allowedRoots: [root], allowExec: true, execInPane: true, shell: "/bin/zsh" });
+    expect(await gw.handle("exec", { command: "gh auth status", stdin: "x" })).toMatchObject({ via: "hc", exit_code: 0, stdout: "hi\n", timed_out: false });
+    expect(core.got.find((r) => r.method === "machine.exec").params).toEqual({ argv: ["/bin/zsh", "-l", "-i", "-c", "gh auth status"], cwd: root, input: Buffer.from("x").toString("base64"), timeout: 60 });
+    expect(await gw.handle("bridge_status", {})).toMatchObject({ herdr_running: false, runs_on: { exec: "hc", agents: "hc", worktrees: "git" } });
+  });
+
+  test("a Ghostty herdr that timed out is not redone in the app: no second workspace", async () => {
+    const core = fakeCore([]);
+    const slow: HerdrCall = async (method) => {
+      throw new GatewayError("herdr_timeout", `herdr ${method} timed out after 20000ms`);
+    };
+    const { gw } = gateway(bothHerdrs(slow, coreHerdr(hcClient(core.path))));
+    await expect(gw.handle("create_workspace", { cwd: "/srv/allowed/app" })).rejects.toMatchObject({ code: "herdr_timeout" });
+    expect(core.got.some((r) => r.method === "terminal.run")).toBe(false);
+  });
+
+  test("workspaces and tabs come from the app's layout, and the list says Ghostty's herdr did not answer", async () => {
+    const t = { ...claude(), labels: { "herdr.space": "sp1", where: "app / fix" } };
+    const doc = { spaces: [{ id: "sp1", name: "app", folder: "/srv/allowed/app", tabs: [{ id: "tb1", name: "fix", root: { type: "row", children: [{ type: "block", content: { terminal: "t11" } }] } }] }] };
+    const core = fakeCore([t], {}, { doc });
+    const { gw } = gateway(bothHerdrs(down(), coreHerdr(hcClient(core.path))));
+    const res: any = await gw.handle("list_workspaces", {});
+    expect(res.workspaces).toMatchObject([{ workspace_id: "hc:sp1", label: "app", tabs: [{ tab_id: "hc:tb1", label: "fix", panes: [{ pane_id: "hc:t11" }] }] }]);
+    expect(res.unavailable).toEqual(["herdr"]);
+    expect((await gw.handle("overview", {}) as any).unavailable).toEqual(["herdr"]);
+  });
+
+  test("worktrees are listed and made with git, the new one in a space of the app", async () => {
+    const root = realpathSync(tmp());
+    const repo = join(root, "app");
+    mkdirSync(repo);
+    run(repo, "init", "-q", "-b", "main");
+    run(repo, "commit", "-q", "--allow-empty", "-m", "init");
+    const core = fakeCore([]);
+    const cfg = loadConfig({ allowedRoots: [root], stateDir: tmp() });
+    const worktrees = { list: (cwd: string) => listWorktrees(cfg, cwd), add: (cwd: string, branch: string, path: string) => addWorktree(cfg, cwd, branch, path) };
+    const { gw } = gateway(bothHerdrs(down(), coreHerdr(hcClient(core.path)), { worktrees }), { allowedRoots: [root], repos: { app: { path: repo } } });
+    const made: any = await gw.handle("create_worktree", { repo: "app", branch: "feat" });
+    expect(made.worktree).toMatchObject({ branch: "feat", is_linked_worktree: true });
+    expect(made.root_pane).toMatchObject({ cwd: made.worktree.path, workspace_id: expect.stringMatching(/^hc:sp[0-9a-f]{32}$/) });
+    const listed: any = await gw.handle("list_worktrees", { repo: "app" });
+    expect(listed.source.repo_root).toBe(repo);
+    expect(listed.worktrees.map((w: any) => [w.branch, w.is_linked_worktree])).toEqual([["main", false], ["feat", true]]);
+  });
+
+  test("spawn_agent starts the agent in a new space of the app, typed into its shell, then prompts and closes it", async () => {
+    const root = realpathSync(tmp());
+    mkdirSync(join(root, "app"));
+    const core = fakeCore([]);
+    const { gw } = gateway(bothHerdrs(down(), coreHerdr(hcClient(core.path))), { allowedRoots: [root], repos: { app: { path: join(root, "app") } }, agentKinds: ["claude"] });
+    const res: any = await gw.handle("spawn_agent", { kind: "claude", name: "fixer", repo: "app", prompt: "Reply PONG", watch: false });
+    expect(res).toMatchObject({ name: "fixer", status: "idle", pane: { pane_id: "hc:t20" } });
+    const started = core.got.find((r) => r.method === "terminal.run").params;
+    expect(started).toMatchObject({ cwd: join(root, "app"), labels: { "herdr.space": expect.stringMatching(/^sp[0-9a-f]{32}$/) }, no_parent: true });
+    expect(started.argv).toBeUndefined();
+    const sends = core.got.filter((r) => r.method === "terminal.send").map((r) => r.params.text);
+    expect(sends[0]).toBe("claude");
+    expect(sends[1]).toContain("Reply PONG");
+    // The name WorkDone gave it, though hc can't rename a terminal.
+    expect(((await gw.handle("get_agent", { target: "fixer" })) as any).pane_id).toBe("hc:t20");
+    expect(await gw.handle("close", { kind: "pane", id: "hc:t20", confirm: true })).toMatchObject({ outcome: "closed" });
   });
 });

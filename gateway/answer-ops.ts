@@ -21,7 +21,7 @@ import { StateStore } from "./state.ts";
 import { lastLines, resultView, textOf } from "./views.ts";
 import { dispatchSlice, INTENT, sendOutcome } from "./coord-ops.ts";
 import { markSend, PROVENANCE, unstamp, type Provenance } from "./hooks.ts";
-import { isHcId } from "./herdr-core.ts";
+import { isHcId } from "./hc-records.ts";
 
 // Pauses between keys, around typed text, and before reading the result. Tests set them to 0.
 export const timing = { key: 250, text: 450, settle: 1500 };

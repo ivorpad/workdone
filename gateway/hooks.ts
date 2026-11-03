@@ -22,7 +22,7 @@ import { keepMessage, readMessage } from "./messages.ts";
 import { optStr, str, type Params } from "./params.ts";
 import { seenState } from "./state.ts";
 import { watchInfo } from "./views.ts";
-import { isHcId } from "./herdr-core.ts";
+import { isHcId } from "./hc-records.ts";
 
 // Set by stamped() on the params of a call from outside: who sent the text and the footer
 // it carries, so the send can leave the footer off where a hook will say it instead.

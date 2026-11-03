@@ -1,13 +1,8 @@
 // The native Herdr app's terminals, seen the way the gateway sees Herdr's panes. The app
 // runs its terminals in herdr-core (`hc`), a separate program from the herdr in Ghostty
 // with an API of its own (terminal.*, hc-socket.ts). coreHerdr answers the Herdr methods
-// the gateway calls from hc's facts, and bothHerdrs puts it next to Ghostty's herdr behind
-// the one HerdrCall the gateway takes, so every op serves both.
-//
-// An hc terminal's pane ID is "hc:" + its address on this machine's core ("hc:t11"). No
-// Herdr pane ID looks like that ("wRY:p39"), and no agent name has a colon, so a target is
-// routed by its prefix alone. Terminals of machines this core dials (addresses with a "/")
-// are left out: each machine's gateway reports its own.
+// the gateway calls from hc's facts (hc-records.ts), and both-herdrs.ts puts it next to
+// Ghostty's herdr behind the one HerdrCall the gateway takes, so every op serves both.
 //
 // What hc does not have, and what stands in:
 // - agent sessions: the WorkDone hook (hooks.ts) says hello from inside the terminal with
@@ -16,144 +11,68 @@
 // - ANSI reads: terminal.read is plain text, so "format: ansi" reads come back plain.
 // - typing without Enter: terminal.send pastes and submits, and keys are named keys
 //   (lowercase US characters only), so text goes in with its Enter or not at all.
-// - layout (workspaces, tabs, splits, moves, renames, worktrees) and agent.start: the app
-//   owns those, through its own commands. They answer "unsupported" for hc IDs.
+// - names: hc can't rename a terminal, so an agent's WorkDone name is its workdone.name label.
+// - layout: a space or tab is a label on its terminals (herdr.space, herdr.tab). The app
+//   adopts a terminal whose space id it doesn't know as a new space named after the
+//   folder, and keeps tab ids and names in its own layout document ("herdr-app"), which
+//   only the core of the Mac running the app has. Moving panes and renaming spaces, tabs
+//   or panes stay the app's: they answer "unsupported".
 
-import { basename } from "node:path";
-import { AGENT_NAME_RE, GatewayError, type GatewayConfig, type HerdrCall } from "./config.ts";
-import { subscriberOf, type Subscribe, type Subscription } from "./herdr-events.ts";
-import { herdrSocket } from "./herdr-socket.ts";
-import { hcClient, type HcClient } from "./hc-socket.ts";
-import { StateStore } from "./state.ts";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { AGENT_CLIS, GatewayError, type HerdrCall } from "./config.ts";
+import type { Subscribe } from "./herdr-events.ts";
+import type { HcClient } from "./hc-socket.ts";
+import { HC_PREFIX, exe, hcId, hcRecord, isHcId, kindOf, local, placesFrom, processGroup, runsShell, statusOf, whereOf, type Place, type Proc, type SessionOf } from "./hc-records.ts";
 
-export const HC_PREFIX = "hc:";
-export const isHcId = (v: unknown): v is string => typeof v === "string" && v.startsWith(HC_PREFIX);
-const hcId = (address: string) => HC_PREFIX + address;
-const local = (t: any) => typeof t?.address === "string" && !t.address.includes("/");
-
-// What the agent's hook said from inside the terminal, if anything: hc keeps no session IDs.
-// pid is the terminal's foreground process when it said so: another process there now
-// (the agent restarted without hooks) is another session.
-export type SessionOf = (paneId: string) => { session: string; kind: string; pid?: number | null } | null | undefined;
-
-export interface Proc { pid: number; name: string; argv0: string; argv: string[]; cmdline: string; cwd?: string }
-
-// The CLI an hc terminal runs, in Herdr's words. The foreground program decides: a shell
-// there means the agent has exited, whatever its last status report said. Otherwise the
-// status report's app ("claude-code") names it.
-const EXE_KINDS: Record<string, string> = { claude: "claude", codex: "codex", "cursor-agent": "cursor", pi: "pi", opencode: "opencode" };
-const APP_KINDS: Record<string, string> = { "claude-code": "claude", claude: "claude", codex: "codex", cursor: "cursor", "cursor-agent": "cursor", pi: "pi", opencode: "opencode" };
-const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "login"]);
-const RUNTIMES = new Set(["node", "bun", "deno"]);
-
-const exe = (v: unknown) => (typeof v === "string" ? basename(v).replace(/^-/, "").replace(/\.(m?js|cjs|ts)$/, "") : "");
-
-export function kindOf(t: any): string | null {
-  if (t?.state !== "live" || !t.foreground) return null;
-  const argv: unknown[] = Array.isArray(t.foreground.argv) ? t.foreground.argv : [];
-  let name = exe(argv[0]);
-  // A CLI that is a script: node /path/to/pi, bun ~/.bun/bin/opencode.
-  if (RUNTIMES.has(name)) name = exe(argv.slice(1).find((a) => typeof a === "string" && !a.startsWith("-")));
-  if (EXE_KINDS[name]) return EXE_KINDS[name]!;
-  if (SHELLS.has(name) || SHELLS.has(exe(t.foreground.name))) return null;
-  // Ghostty's herdr client (`herdr terminal attach`, how a pane is shown in the app): the
-  // agent it shows lives in that herdr, which reports it under its own pane ID.
-  if (name === "herdr") return null;
-  const app = typeof t.status?.app === "string" ? APP_KINDS[t.status.app.toLowerCase()] : undefined;
-  return app ?? null;
-}
-
-// hc's words are idle, working, done, blocked and error. done is a finished turn nobody
-// has looked at, as in Herdr. error is a turn that ended on one: also finished.
-export function statusOf(t: any): string {
-  const s = t?.status?.state;
-  if (s === "idle" || s === "working" || s === "blocked" || s === "done") return s;
-  if (s === "error") return "done";
-  return "unknown";
-}
-
-const stripTitle = (t: string) => t.replace(/^[^\p{L}\p{N}]+\s+/u, "").trim() || null;
-
-// One hc terminal as a Herdr agent or pane record: the fields views.ts, the watcher and
-// the transcript readers use, plus hc's own under "hc".
-export function hcRecord(t: any, session: SessionOf, core: { id?: string; name?: string } | null = null) {
-  const pane_id = hcId(t.address);
-  const kind = kindOf(t);
-  const fgPid = typeof t.foreground?.pid === "number" ? t.foreground.pid : null;
-  // Where it runs now: the foreground program's folder follows a cd, the terminal's is where it started.
-  const cwd = typeof t.foreground?.cwd === "string" && t.foreground.cwd ? t.foreground.cwd : t.cwd;
-  const said = kind ? session(pane_id) : null;
-  const sessionOk = !!said && said.kind === kind && typeof said.session === "string" && (said.pid == null || said.pid === fgPid);
-  const space = t.labels?.["herdr.space"];
-  const tab = t.labels?.["herdr.tab"];
-  const title = typeof t.title === "string" ? t.title : "";
-  return {
-    pane_id,
-    terminal_id: pane_id,
-    agent: kind,
-    ...(kind ? { agent_status: statusOf(t) } : {}),
-    ...(sessionOk ? { agent_session: { agent: kind, kind: "id", source: "workdone:hook", value: said!.session } } : {}),
-    cwd,
-    foreground_cwd: cwd,
-    name: typeof t.name === "string" && AGENT_NAME_RE.test(t.name) ? t.name : null,
-    // The app's space and tab ("relay / ui-check"), what the owner sees it under.
-    label: typeof t.labels?.where === "string" ? t.labels.where : null,
-    terminal_title: title,
-    terminal_title_stripped: stripTitle(title),
-    workspace_id: typeof space === "string" ? hcId(space) : null,
-    tab_id: typeof tab === "string" ? hcId(tab) : null,
-    // status_ms moves with every change of the status word, turn each time it leaves
-    // working: the watcher's state_change_seq and completion_seq.
-    ...(typeof t.status_ms === "number" ? { state_change_seq: t.status_ms } : {}),
-    ...(typeof t.turn === "number" ? { completion_seq: t.turn } : {}),
-    hc: {
-      address: t.address,
-      core: core?.id ?? null,
-      machine: core?.name ?? null,
-      state: t.state ?? null,
-      // What the agent says it is doing, and what a block waits on (permission, question, auth).
-      says: typeof t.status?.msg === "string" ? t.status.msg : null,
-      blocked_on: typeof t.status?.kind === "string" ? t.status.kind : null,
-      pid: fgPid,
-    },
-  };
-}
-
-// The foreground process group, as Herdr's pane.process_info lists it: Codex's transcript
-// is found by the pid of a codex process in it, which can be the child of a node wrapper.
-export function processGroup(pgid: number): Proc[] {
-  try {
-    const r = Bun.spawnSync(["/bin/ps", "-A", "-o", "pid=,pgid=,args="], { stdout: "pipe", stderr: "ignore", timeout: 5000 });
-    const out: Proc[] = [];
-    for (const line of r.stdout.toString().split("\n")) {
-      const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
-      if (!m || Number(m[2]) !== pgid) continue;
-      const argv = m[3]!.trim().split(/\s+/);
-      out.push({ pid: Number(m[1]), name: exe(argv[0]), argv0: exe(argv[0]), argv, cmdline: m[3]!.trim() });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
+export { HC_PREFIX, hcRecord, isHcId, kindOf, statusOf } from "./hc-records.ts";
 
 const unsupported = (method: string) =>
   new GatewayError("unsupported", `${method} is not available for the native Herdr app's terminals; the app does that itself`);
 
+// A word for the shell a command is typed into: bare where that is safe, quoted otherwise.
+const shq = (s: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+// The app's own CLI drives its window: only on the Mac that runs it.
+function findHerdrApp(): string | null {
+  for (const p of [join(homedir(), ".local/bin/herdr-app"), "/Applications/Herdr.app/Contents/MacOS/Herdr"]) if (existsSync(p)) return p;
+  return null;
+}
+
 // Herdr's methods answered from hc. Targets are "hc:" IDs, or a name for agent.get.
-export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pgid: number) => Proc[] } = {}): HerdrCall & { subscribe: Subscribe } {
+export function coreHerdr(
+  hc: HcClient,
+  opts: { session?: SessionOf; group?: (pgid: number) => Proc[]; app?: string | null } = {},
+): HerdrCall & { subscribe: Subscribe } {
   const session: SessionOf = opts.session ?? (() => null);
   const group = opts.group ?? processGroup;
+  const app = () => (opts.app !== undefined ? opts.app : findHerdrApp());
   let core: { id?: string; name?: string } | null = null;
   const coreInfo = async () => (core ??= await hc.call("server.status", {}, 3000).then((r) => r?.core ?? null, () => null));
-  const record = (t: any) => hcRecord(t, session, core);
+  // The app's layout, read at most every 1.5 s, so a burst of calls reads it once.
+  let layout = { at: 0, places: new Map<string, Place>() };
+  const places = async () => {
+    if (Date.now() - layout.at > 1500) {
+      const doc = await hc.call("doc.get", { name: "herdr-app" }, 3000).then((r) => r?.value ?? null, () => null);
+      layout = { at: Date.now(), places: placesFrom(doc) };
+    }
+    return layout.places;
+  };
+  const records = async (ts: any[]) => {
+    await coreInfo();
+    const p = await places();
+    return ts.map((t) => hcRecord(t, session, core, p.get(t.address) ?? null));
+  };
+  const one = async (t: any) => (await records([t]))[0]!;
 
   // The hc terminal a target names: "hc:t11" is t11; anything else is an hc name.
-  const termOf = (params: Record<string, unknown>) => {
-    const v = params.target ?? params.pane_id;
+  const termOf = (v: unknown) => {
     if (typeof v !== "string" || !v) throw new GatewayError("invalid_params", "target or pane_id is required");
     return { term: isHcId(v) ? v.slice(HC_PREFIX.length) : v, id: v };
   };
+  const target = (params: Record<string, unknown>) => termOf(params.target ?? params.pane_id);
   const missing = (err: unknown, what: "agent" | "pane", id: string) =>
     err instanceof GatewayError && err.code === "hc_not_found" ? new GatewayError(`${what}_not_found`, `${what} ${id} not found`) : err;
   // A finished terminal is gone, as a closed Herdr pane is: pane.list leaves it out too.
@@ -173,9 +92,23 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
     return t;
   };
   const list = async (timeoutMs?: number) => {
-    await coreInfo();
     const r = await hc.call("terminal.list", {}, timeoutMs ?? 5000);
     return (Array.isArray(r?.terminals) ? r.terminals : []).filter((t: any) => local(t) && t.state === "live");
+  };
+  // An agent by the name WorkDone gave it (the workdone.name label) or hc's own name.
+  const byName = async (name: string) => {
+    const t = (await list()).find((x: any) => kindOf(x) && (x.labels?.["workdone.name"] ?? x.name) === name);
+    if (!t) throw new GatewayError("agent_not_found", `agent target ${name} not found`);
+    return t;
+  };
+  // A shell in a new terminal, outside any parent. The labels decide where the app shows it.
+  const run = (cwd: unknown, labels: Record<string, string>) =>
+    hc.call("terminal.run", { ...(typeof cwd === "string" ? { cwd } : {}), labels, no_parent: true, no_notify: true }, 30_000);
+  const end = async (term: string, id: string) => {
+    await hc.call("terminal.kill", { terminal: term }, 20_000).catch((err) => {
+      if (!(err instanceof GatewayError && err.code === "hc_finished")) throw missing(err, "pane", id);
+    });
+    await hc.call("terminal.rm", { terminal: term }).catch(() => {});
   };
 
   const call: HerdrCall = async (method, params, timeoutMs) => {
@@ -185,28 +118,44 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         return { type: "pong", version: null, protocol: null, herdr_core: { version: s?.version ?? null, core: s?.core ?? null, live: s?.live ?? null } };
       }
       case "agent.list":
-        return { type: "agent_list", agents: (await list(timeoutMs)).filter((t: any) => kindOf(t)).map(record) };
+        return { type: "agent_list", agents: await records((await list(timeoutMs)).filter((t: any) => kindOf(t))) };
       case "pane.list": {
-        const panes = (await list(timeoutMs)).map(record);
-        return { type: "pane_list", panes: typeof params.workspace_id === "string" ? panes.filter((p: any) => p.workspace_id === params.workspace_id) : panes };
+        const panes = await records(await list(timeoutMs));
+        const by = (k: "workspace_id" | "tab_id") => (typeof params[k] === "string" ? (p: any) => p[k] === params[k] : () => true);
+        return { type: "pane_list", panes: panes.filter(by("workspace_id")).filter(by("tab_id")) };
       }
       case "session.snapshot": {
-        const panes = (await list(timeoutMs)).map(record);
+        const panes = await records(await list(timeoutMs));
         return { type: "session_snapshot", snapshot: { agents: panes.filter((p: any) => p.agent), panes } };
       }
+      // Spaces and tabs as Herdr's workspaces and tabs, from the terminals in them.
+      case "workspace.list":
+      case "tab.list": {
+        const ts = await list(timeoutMs);
+        const p = await places();
+        const recs = await records(ts);
+        const spaces = new Map<string, any>();
+        const tabs = new Map<string, any>();
+        ts.forEach((t: any, i: number) => {
+          const r = recs[i];
+          const named = p.get(t.address);
+          const where = whereOf(t);
+          if (r.workspace_id && !spaces.has(r.workspace_id)) spaces.set(r.workspace_id, { workspace_id: r.workspace_id, label: named?.space.name ?? where.space, focused: false, agent_status: null });
+          if (r.tab_id && !tabs.has(r.tab_id)) tabs.set(r.tab_id, { tab_id: r.tab_id, workspace_id: r.workspace_id, label: named?.tab.name ?? where.tab, focused: false });
+        });
+        return method === "workspace.list" ? { type: "workspace_list", workspaces: [...spaces.values()] } : { type: "tab_list", tabs: [...tabs.values()] };
+      }
       case "agent.get": {
-        const { term, id } = termOf(params);
-        await coreInfo();
-        return { type: "agent_info", agent: record(await agentOf(term, id)) };
+        const { term, id } = target(params);
+        return { type: "agent_info", agent: await one(isHcId(id) ? await agentOf(term, id) : await byName(id)) };
       }
       case "pane.get": {
-        const { term, id } = termOf(params);
-        await coreInfo();
-        return { type: "pane_info", pane: record(await get(term, "pane", id)) };
+        const { term, id } = target(params);
+        return { type: "pane_info", pane: await one(await get(term, "pane", id)) };
       }
       case "agent.read":
       case "pane.read": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         const source = typeof params.source === "string" ? params.source : "recent";
         const n = typeof params.lines === "number" && params.lines > 0 ? Math.min(Math.floor(params.lines), 5000) : 120;
         // Herdr's visible and detection sources are the screen; hc's lines are history on top of it.
@@ -218,7 +167,7 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         return { type: "pane_read", read: { pane_id: hcId(term), source, format: "text", truncated: r?.complete === false, text } };
       }
       case "pane.process_info": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         const t = await get(term, "pane", id);
         const fg = t.foreground;
         const leader: Proc | null = typeof fg?.pid === "number"
@@ -231,7 +180,7 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         };
       }
       case "agent.wait": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         const ms = typeof params.timeout_ms === "number" && params.timeout_ms > 0 ? params.timeout_ms : 60_000;
         // hc waits until the agent is not working, which is any of Herdr's idle, done and blocked.
         // Whole seconds: every probe of hc's timeout used integers.
@@ -239,11 +188,10 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
           throw missing(err, "agent", id);
         });
         if (r?.ended === false && r?.reason === "timeout") throw new GatewayError("timeout", `agent ${id} still ${r.status ?? "working"} after ${ms}ms`);
-        await coreInfo();
-        return { type: "agent_info", agent: record(await agentOf(term, id)) };
+        return { type: "agent_info", agent: await one(await agentOf(term, id)) };
       }
       case "agent.prompt": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         if (typeof params.text !== "string") throw new GatewayError("invalid_params", "text is required");
         const w = params.wait && typeof params.wait === "object" ? (params.wait as { timeout_ms?: unknown }) : null;
         const ms = w && typeof w.timeout_ms === "number" && w.timeout_ms > 0 ? w.timeout_ms : 60_000;
@@ -254,16 +202,15 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         });
         // The prompt went in and the turn is still going: Herdr says timeout here too.
         if (w && r?.wait?.ended === false && r.wait.reason === "timeout") throw new GatewayError("timeout", `the prompt went in; agent ${id} still working after ${ms}ms`);
-        await coreInfo();
         const t = await get(term, "agent", id).catch(() => null);
         return {
           type: "agent_prompted",
-          agent: t && kindOf(t) ? record(t) : { pane_id: hcId(term), agent_status: "unknown" },
+          agent: t && kindOf(t) ? await one(t) : { pane_id: hcId(term), agent_status: "unknown" },
           hc: { started: r?.started ?? null, turn: r?.turn ?? null, ...(r?.wait ? { wait: { reason: r.wait.reason ?? null, status: r.wait.status ?? null } } : {}) },
         };
       }
       case "agent.send_keys": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         const keys = Array.isArray(params.keys) ? params.keys : [];
         await hc.call("terminal.keys", { terminal: term, keys }).catch((err) => {
           throw missing(err, "agent", id);
@@ -271,7 +218,7 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         return { type: "ok" };
       }
       case "pane.send_input": {
-        const { term, id } = termOf(params);
+        const { term, id } = target(params);
         const text = typeof params.text === "string" ? params.text : "";
         const keys = Array.isArray(params.keys) ? (params.keys as string[]) : [];
         if (text) {
@@ -289,14 +236,95 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
         }
         return { type: "ok" };
       }
+      // As hc's own cleanup: end the program, then take the finished terminal away.
       case "pane.close": {
-        const { term, id } = termOf(params);
-        // As hc's own cleanup: end the program, then take the finished terminal away.
-        await hc.call("terminal.kill", { terminal: term }, 20_000).catch((err) => {
-          if (!(err instanceof GatewayError && err.code === "hc_finished")) throw missing(err, "pane", id);
-        });
-        await hc.call("terminal.rm", { terminal: term }).catch(() => {});
+        const { term, id } = target(params);
+        await end(term, id);
         return { type: "ok" };
+      }
+      // A space or tab goes with its last terminal: the app drops it (seen 2026-11-03).
+      case "workspace.close":
+      case "tab.close": {
+        const key = method === "tab.close" ? "tab_id" : "workspace_id";
+        for (const p of (await records(await list())).filter((r: any) => r[key] === params[key])) await end(p.hc.address, p.pane_id);
+        return { type: "ok" };
+      }
+      // A new space: a shell whose space id the app doesn't know yet, so the app makes the
+      // space (named after the folder) and its first tab.
+      case "workspace.create": {
+        const space = `sp${randomBytes(16).toString("hex")}`;
+        const t = await run(params.cwd, { "herdr.space": space });
+        return { type: "workspace_created", workspace: { workspace_id: hcId(space), label: typeof params.cwd === "string" ? params.cwd.split("/").filter(Boolean).at(-1) ?? null : null }, root_pane: await one(t) };
+      }
+      // A new tab in a space: a shell with only the space's label.
+      case "tab.create": {
+        const t = await run(params.cwd, { "herdr.space": String(params.workspace_id).slice(HC_PREFIX.length) });
+        return { type: "tab_created", root_pane: await one(t) };
+      }
+      // Next to a pane: a shell in the same space and tab, laid out by the app.
+      case "pane.split": {
+        const { term, id } = termOf(params.target_pane_id);
+        const at = await one(await get(term, "pane", id));
+        const labels: Record<string, string> = {};
+        if (at.workspace_id) labels["herdr.space"] = at.workspace_id.slice(HC_PREFIX.length);
+        if (at.tab_id) labels["herdr.tab"] = at.tab_id.slice(HC_PREFIX.length);
+        return { type: "pane_split", pane: await one(await run(params.cwd ?? at.cwd, labels)) };
+      }
+      // An agent in a shell's terminal, typed in as Herdr's agent.start does, so the owner's
+      // PATH and shell functions apply. spawn_agent retries the two codes while a new
+      // terminal's shell starts.
+      case "agent.start": {
+        const { term, id } = target(params);
+        const t = await get(term, "pane", id);
+        if (!t.foreground) throw new GatewayError("agent_pane_unavailable", `pane ${id} has no program running yet`);
+        const running = kindOf(t);
+        if (running) throw new GatewayError("agent_pane_busy", `pane ${id} already runs ${running}`);
+        if (!runsShell(t)) throw new GatewayError("agent_pane_busy", `pane ${id} runs ${t.foreground.name ?? "a program"}, not a shell`);
+        const kind = String(params.kind ?? "");
+        const cli = AGENT_CLIS[kind];
+        if (!cli) throw new GatewayError("invalid_params", `unknown agent kind ${kind}`);
+        const args = Array.isArray(params.args) ? params.args.map(String) : [];
+        // hc's manual: without --no-daemon, Codex runs its commands outside the terminal.
+        if (kind === "codex" && !args.includes("--no-daemon")) args.push("--no-daemon");
+        if (typeof params.name === "string") await hc.call("terminal.label", { terminal: term, labels: { "workdone.name": params.name } });
+        await hc.call("terminal.send", { terminal: term, text: [cli, ...args].map(shq).join(" ") }, 30_000).catch((err) => {
+          throw missing(err, "pane", id);
+        });
+        return { type: "agent_started" };
+      }
+      case "agent.rename": {
+        const { term, id } = target(params);
+        await agentOf(term, id);
+        await hc.call("terminal.label", { terminal: term, labels: { "workdone.name": typeof params.name === "string" ? params.name : "" } });
+        return { type: "agent_renamed", agent: await one(await agentOf(term, id)) };
+      }
+      // The owner's screen: the app brings the terminal forward, on the Mac running it.
+      case "agent.focus":
+      case "pane.focus": {
+        const { term, id } = target(params);
+        await get(term, "pane", id);
+        const bin = app();
+        if (!bin) throw unsupported(method);
+        const r = Bun.spawnSync([bin, "do", method === "agent.focus" ? "agent.focus" : "terminal.show", "--terminal", term], { stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+        if (r.exitCode !== 0) throw new GatewayError("focus_failed", `Herdr.app did not focus ${id}: ${(r.stdout.toString() + r.stderr.toString()).trim().slice(-200)}`);
+        return { type: "ok" };
+      }
+      // A command run by the core, in the owner's desktop session: the keychain, ssh-agent and,
+      // through `shell -l -i -c`, .zshrc are there (checked 2026-11-03). hc stops it at 600 s.
+      case "exec.run": {
+        const argv = Array.isArray(params.argv) ? params.argv.map(String) : [];
+        const ms = typeof params.timeout_ms === "number" && params.timeout_ms > 0 ? params.timeout_ms : 60_000;
+        const secs = Math.min(600, Math.max(1, Math.ceil(ms / 1000)));
+        const r = await hc.call("machine.exec", {
+          argv,
+          ...(typeof params.cwd === "string" ? { cwd: params.cwd } : {}),
+          ...(typeof params.input === "string" ? { input: Buffer.from(params.input).toString("base64") } : {}),
+          timeout: secs,
+        }, secs * 1000 + 15_000);
+        return {
+          type: "exec", code: typeof r?.code === "number" ? r.code : null, signal: r?.signal ?? null, timed_out: !!r?.timed_out, truncated: !!r?.truncated,
+          stdout: Buffer.from(r?.stdout ?? "", "base64"), stderr: Buffer.from(r?.stderr ?? "", "base64"), capped: secs * 1000 < ms,
+        };
       }
       // Herdr's sidebar tokens ("watched"): the app has no place for them.
       case "pane.report_metadata":
@@ -339,13 +367,13 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
     const wanted = (e: any) => e.event === "missed" || (types.has(e.event) && (e.event !== "pane.agent_status_changed" || !named.size || named.has(e.data.pane_id)));
     return {
       async next(timeoutMs) {
-        const end = Date.now() + Math.max(0, timeoutMs);
+        const until = Date.now() + Math.max(0, timeoutMs);
         for (;;) {
-          const n = await sub.next(Math.max(0, end - Date.now()));
+          const n = await sub.next(Math.max(0, until - Date.now()));
           if (n === null) return null;
           const e = translate(n);
           if (e && wanted(e)) return e;
-          if (Date.now() >= end) return null;
+          if (Date.now() >= until) return null;
         }
       },
       close: () => sub.close(),
@@ -353,131 +381,4 @@ export function coreHerdr(hc: HcClient, opts: { session?: SessionOf; group?: (pg
   };
 
   return Object.assign(call, { subscribe });
-}
-
-// Several subscriptions as one: the first event from any, and it ends when all have.
-function mergeSubscriptions(subs: Subscription[]): Subscription {
-  const queue: any[] = [];
-  let open = subs.length;
-  let failure: unknown = null;
-  let waiter: (() => void) | null = null;
-  let closed = false;
-  const wake = () => {
-    const w = waiter;
-    waiter = null;
-    w?.();
-  };
-  for (const s of subs) {
-    void (async () => {
-      try {
-        while (!closed) {
-          const e = await s.next(60_000);
-          if (e) {
-            queue.push(e);
-            wake();
-          }
-        }
-      } catch (err) {
-        failure ??= err;
-      } finally {
-        open--;
-        wake();
-      }
-    })();
-  }
-  return {
-    next(timeoutMs) {
-      if (queue.length) return Promise.resolve(queue.shift());
-      if (!open) return Promise.reject(failure ?? new GatewayError("herdr_closed", "subscription closed"));
-      return new Promise((res, rej) => {
-        const t = setTimeout(() => {
-          waiter = null;
-          res(null);
-        }, Math.max(0, timeoutMs));
-        waiter = () => {
-          clearTimeout(t);
-          if (queue.length) res(queue.shift());
-          else if (!open) rej(failure ?? new GatewayError("herdr_closed", "subscription closed"));
-          else res(null);
-        };
-      });
-    },
-    close() {
-      closed = true;
-      for (const s of subs) s.close();
-    },
-  };
-}
-
-// Ghostty's herdr and the native app's core behind one HerdrCall. Lists are both, a
-// target goes where its ID says, and a name is Herdr's first, then hc's. A list from
-// only one of them carries unavailable: ["herdr"] or ["hc"], so a caller can tell an agent
-// that is gone from one whose Herdr did not answer; only both failing fails the call.
-export function bothHerdrs(legacy: HerdrCall, core: HerdrCall & { subscribe?: Subscribe }): HerdrCall & { subscribe: Subscribe } {
-  const both = async (method: string, params: Record<string, unknown>, key: string, timeoutMs?: number) => {
-    const [l, c] = await Promise.allSettled([legacy(method, params, timeoutMs), core(method, params, timeoutMs)]);
-    if (l.status === "rejected" && c.status === "rejected") throw l.reason;
-    const unavailable = [...(l.status === "rejected" ? ["herdr"] : []), ...(c.status === "rejected" ? ["hc"] : [])];
-    const base = l.status === "fulfilled" ? l.value : c.status === "fulfilled" ? c.value : {};
-    return { ...base, [key]: [...(l.status === "fulfilled" ? l.value?.[key] ?? [] : []), ...(c.status === "fulfilled" ? c.value?.[key] ?? [] : [])], ...(unavailable.length ? { unavailable } : {}) };
-  };
-
-  const call: HerdrCall = async (method, params, timeoutMs) => {
-    if (isHcId(params.target) || isHcId(params.pane_id) || isHcId(params.workspace_id) || isHcId(params.tab_id)) return core(method, params, timeoutMs);
-    switch (method) {
-      case "agent.list":
-        return both(method, params, "agents", timeoutMs);
-      case "pane.list":
-        return params.workspace_id === undefined ? both(method, params, "panes", timeoutMs) : legacy(method, params, timeoutMs);
-      case "session.snapshot": {
-        // One consistent read of Herdr's, with hc's added. Herdr without it: the caller reads the two lists.
-        const [snap, c] = await Promise.all([legacy(method, params, timeoutMs), core(method, params, timeoutMs).catch(() => null)]);
-        const s = snap?.snapshot;
-        if (!Array.isArray(s?.agents) || !Array.isArray(s?.panes)) return snap;
-        return { ...snap, snapshot: { ...s, agents: [...s.agents, ...(c?.snapshot?.agents ?? [])], panes: [...s.panes, ...(c?.snapshot?.panes ?? [])] }, ...(c ? {} : { unavailable: ["hc"] }) };
-      }
-      case "ping": {
-        const [l, c] = await Promise.allSettled([legacy(method, params, timeoutMs), core(method, params, timeoutMs)]);
-        if (l.status === "rejected" && c.status === "rejected") throw l.reason;
-        const pong = l.status === "fulfilled" ? l.value : { type: "pong", version: null, protocol: null, herdr_unavailable: true };
-        return { ...pong, herdr_core: c.status === "fulfilled" ? c.value.herdr_core : null };
-      }
-      case "agent.get":
-        return legacy(method, params, timeoutMs).catch(async (err) => {
-          // A name Herdr does not know (or no Herdr here): an hc terminal of that name.
-          const t = params.target;
-          if (typeof t !== "string" || !AGENT_NAME_RE.test(t) || !(err instanceof GatewayError) || !["agent_not_found", "herdr_unavailable"].includes(err.code)) throw err;
-          return core(method, params, timeoutMs).catch(() => {
-            throw err;
-          });
-        });
-      default:
-        return legacy(method, params, timeoutMs);
-    }
-  };
-
-  const subscribe: Subscribe = async (subscriptions, ackTimeoutMs) => {
-    const legacySub = subscriberOf(legacy);
-    const coreSub = core.subscribe;
-    const forHerdr = subscriptions.filter((s) => !isHcId(s.pane_id));
-    const [l, c] = await Promise.allSettled([
-      legacySub ? legacySub(forHerdr, ackTimeoutMs) : Promise.reject(new GatewayError("herdr_unavailable", "this Herdr client has no events")),
-      coreSub ? coreSub(subscriptions, ackTimeoutMs) : Promise.reject(new GatewayError("herdr_unavailable", "no herdr-core events")),
-    ]);
-    const subs = [l, c].filter((r): r is PromiseFulfilledResult<Subscription> => r.status === "fulfilled").map((r) => r.value);
-    if (!subs.length) throw (l as PromiseRejectedResult).reason;
-    return subs.length === 1 ? subs[0]! : mergeSubscriptions(subs);
-  };
-
-  return Object.assign(call, { subscribe });
-}
-
-// The Herdr a gateway process talks to: Ghostty's herdr and, unless the config turns it
-// off, the native app's core. The session hc doesn't know comes from the hook's hello.
-export function gatewayHerdr(cfg: GatewayConfig): HerdrCall {
-  const legacy = herdrSocket(cfg.herdrSocketPath);
-  if (cfg.hcSocketPath === null) return legacy;
-  const store = new StateStore(cfg.stateDir);
-  const core = coreHerdr(hcClient(cfg.hcSocketPath), { session: (paneId) => store.hooks()[paneId] ?? null });
-  return bothHerdrs(legacy, core);
 }

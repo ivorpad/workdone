@@ -25,7 +25,7 @@ import { supervise, type SupervisorObservation } from "./supervisor.ts";
 import { agentReply, type Reply } from "./transcript.ts";
 import { watchPoll } from "./jobs.ts";
 import { sendNotification } from "./watcher.ts";
-import { agentView, lastLines, paneView, resultView, textOf, watchInfo, watchView } from "./views.ts";
+import { agentView, lastLines, paneView, resultView, textOf, unseen, watchInfo, watchView } from "./views.ts";
 
 const SETTLED = new Set(["idle", "done"]);
 const SHELL_STARTING = new Set(["agent_pane_busy", "agent_pane_unavailable"]);
@@ -410,7 +410,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
       const background = Object.entries(watched)
         .filter(([id, w]) => !seen.has(id) && (w.last_status === "background" || w.last_status === "stopped"))
         .map(([id, w]) => ({ pane_id: id, name: w.name, agent: w.kind ?? null, status: w.last_status, cwd: w.cwd, watch: watchView(w) }));
-      return background.length ? { counts, agents: items, background } : { counts, agents: items };
+      return { counts, agents: items, ...(background.length ? { background } : {}), ...unseen(res) };
     },
 
     // Which agents are finished, and what to close for each if the owner asks to clean

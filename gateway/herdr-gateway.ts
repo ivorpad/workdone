@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { GatewayError, loadConfig, type GatewayConfig } from "./config.ts";
 import { Gateway } from "./gateway.ts";
-import { gatewayHerdr } from "./herdr-core.ts";
+import { gatewayHerdr } from "./both-herdrs.ts";
 import { StateStore } from "./state.ts";
 
 // Fields worth keeping in the audit log. Commands are kept in full-ish: with exec

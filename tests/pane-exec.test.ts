@@ -42,10 +42,11 @@ test("a command runs in a pane tab and comes back with its output and exit code"
   const res: any = await gw.handle("exec", { command: "echo out; echo err >&2; exit 3" });
   expect(res).toMatchObject({ via: "pane", cwd: root, exit_code: 3, timed_out: false, stdout: "out\n", stderr: "err\n" });
   const methods = calls.map(([m]) => m);
-  expect(methods).toEqual(["workspace.create", "tab.create", "pane.send_input", "tab.close"]);
-  expect(calls[1]![1]).toMatchObject({ workspace_id: "wX", cwd: root, focus: false });
+  // ping first: a Herdr that answers it runs the command in a pane.
+  expect(methods).toEqual(["ping", "workspace.create", "tab.create", "pane.send_input", "tab.close"]);
+  expect(calls[2]![1]).toMatchObject({ workspace_id: "wX", cwd: root, focus: false });
   // Out of history, in a subshell, output to files.
-  expect(calls[2]![1].text).toMatch(/^ \( source '.+\/cmd\.zsh' \) </);
+  expect(calls[3]![1].text).toMatch(/^ \( source '.+\/cmd\.zsh' \) </);
 });
 
 test("stdin, quotes and several lines reach the command unchanged", async () => {

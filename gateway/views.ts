@@ -69,6 +69,15 @@ export function watchInfo(a: any): WatchInfo {
   return { name: a.name ?? null, cwd: a.foreground_cwd ?? a.cwd ?? null, kind: a.agent ?? null };
 }
 
+// Which Herdr on the machine did not answer a list (both-herdrs.ts): its agents are missing
+// from it, not gone. Empty when both answered.
+export function unseen(res: any): { unavailable?: string[]; unavailable_note?: string } {
+  const u: string[] = Array.isArray(res?.unavailable) ? res.unavailable.filter((b: unknown) => b === "herdr" || b === "hc") : [];
+  if (!u.length) return {};
+  const say = (b: string) => (b === "hc" ? "the native Herdr app's core (hc) did not answer" : "Ghostty's herdr did not answer");
+  return { unavailable: u, unavailable_note: `${u.map(say).join(" and ")} on this machine, so its agents are missing from this list` };
+}
+
 export function textOf(res: any): string {
   const t = res?.text ?? res?.read?.text;
   return typeof t === "string" ? t : "";

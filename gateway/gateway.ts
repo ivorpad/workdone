@@ -33,7 +33,7 @@ import { messageOps } from "./messages.ts";
 import { owedDigest, owedOps } from "./owed.ts";
 import { trackWork, workOps } from "./work.ts";
 import { agentReply } from "./transcript.ts";
-import { agentView, paneView, resultView, textOf, watchInfo, withWatch } from "./views.ts";
+import { agentView, paneView, resultView, textOf, unseen, watchInfo, withWatch } from "./views.ts";
 
 const SETTLED = new Set(["idle", "done", "blocked"]);
 // Results that carry the owed-work digest.
@@ -266,6 +266,15 @@ export class Gateway {
           herdr_protocol: pong.protocol,
           // The native Herdr app's core on this machine ({version, core, live}), null when none runs (herdr-core.ts).
           herdr_core: pong.herdr_core ?? null,
+          // What runs where now, as against what the config allows (capabilities): Ghostty's
+          // herdr may be stopped on a machine that moved to the native app (both-herdrs.ts).
+          herdr_running: pong.herdr_unavailable !== true,
+          runs_on: {
+            exec: !cfg.allowExec ? null : !cfg.execInPane ? "ssh" : pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,
+            agents: pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,
+            worktrees: pong.herdr_unavailable !== true ? "herdr" : "git",
+          },
+          ...(pong.herdr_unavailable === true ? { herdr_only: ["move_pane", "remove_worktree", "rename of a pane, tab or workspace"] } : {}),
           allowed_roots: cfg.allowedRoots,
           repos: Object.keys(cfg.repos),
           agent_kinds: cfg.agentKinds,
@@ -297,7 +306,7 @@ export class Gateway {
 
       case "list_agents": {
         const res = await this.herdr("agent.list", {});
-        return { agents: (res.agents ?? []).filter((a: any) => paneInScope(a, cfg.allowedRoots)).map(agentView) };
+        return { agents: (res.agents ?? []).filter((a: any) => paneInScope(a, cfg.allowedRoots)).map(agentView), ...unseen(res) };
       }
 
       case "get_agent": {
@@ -502,6 +511,7 @@ export class Gateway {
             const view = withWatch(paneView(p), watched);
             return p.agent ? { ...view, name: names.get(p.pane_id) ?? p.name ?? null } : view;
           }),
+          ...unseen(res),
         };
       }
 

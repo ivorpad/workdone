@@ -10,7 +10,7 @@ import type { Gateway } from "./gateway.ts";
 import { LEASE_CHECKED } from "./leases.ts";
 import { LABEL_RE, optBool, optEnum, optStr, optStrArray, str, type Op, type Params } from "./params.ts";
 import type { ClosedPane, ClosedRecord, CreatedKind } from "./state.ts";
-import { agentView, paneView } from "./views.ts";
+import { agentView, paneView, unseen } from "./views.ts";
 
 function need<T extends string>(params: Params, key: string, values: readonly T[]): T {
   const v = params[key];
@@ -239,7 +239,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
             .filter((t: any) => t.panes.length > 0),
         }))
         .filter((w: any) => w.tabs.length > 0);
-      return { workspaces };
+      return { workspaces, ...unseen({ unavailable: [...new Set([ws, tabs, panes].flatMap((r: any) => r?.unavailable ?? []))] }) };
     },
 
     async create_workspace(params) {

@@ -80,10 +80,12 @@ export function consoleOps(g: Gateway): Record<string, Op> {
       const errors: Record<string, { code: string; message: string }> = {};
       for (const [name, r] of Object.entries({ supervisor, coord, leases, claims, audit, owed })) if (r.err) errors[name] = r.err;
       if (owed.v?.herdr_error) errors.owed = { code: owed.v.herdr_error, message: "Work records are available, but their agent status could not be refreshed." };
+      // A Herdr on this machine that did not answer: its agents are missing, not gone.
+      if (overview.unavailable?.length) errors.herdr = { code: "herdr_unavailable", message: overview.unavailable_note ?? `${overview.unavailable.join(", ")} did not answer` };
       const inbox = inboxView(g);
       const derived = derivedFinished(overview.agents ?? [], g.state.inbox(), g.leases.labels());
       return {
-        agents: overview.agents ?? [], counts: overview.counts ?? {},
+        agents: overview.agents ?? [], counts: overview.counts ?? {}, ...(overview.unavailable?.length ? { unavailable: overview.unavailable } : {}),
         supervisor: supervisor.v?.agents ?? [], objectives: coord.v?.objectives ?? [], leases: leases.v?.leases ?? [], claims: claims.v?.claims ?? [], audit: audit.v?.entries ?? [],
         inbox: { entries: [...derived, ...inbox.entries], pending: inbox.pending, unanswered: inbox.unanswered + derived.length },
         owed: owed.v,

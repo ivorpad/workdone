@@ -6,6 +6,10 @@
 // Each call opens a tab in one "workdone exec" workspace, sources the command from a file
 // with its output sent to files, waits for the exit code, reads the output and closes the
 // tab. The workspace stays so the owner can watch.
+//
+// Where Ghostty's herdr isn't running and the native Herdr app is, the app's core runs the
+// command instead (machine.exec, herdr-core.ts): in the same desktop session, through the
+// owner's login, interactive shell, with exact stdout, stderr and exit code (via: "hc").
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -32,6 +36,25 @@ const KEEP_SHOTS = 20;
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 export function paneExecOps(g: Gateway): Record<string, Op> {
+  async function viaCore(command: string, stdin: string | undefined, cwd: string, timeoutMs: number, started: number) {
+    const r = await g.herdr("exec.run", { argv: [g.cfg.shell, "-l", "-i", "-c", command], cwd, ...(stdin !== undefined ? { input: stdin } : {}), timeout_ms: timeoutMs });
+    const out = clipOutput(r.stdout, g.cfg.maxOutputBytes);
+    const err = clipOutput(r.stderr, g.cfg.maxOutputBytes);
+    return {
+      cwd,
+      via: "hc",
+      exit_code: r.timed_out ? null : r.code,
+      signal: r.signal ?? null,
+      timed_out: r.timed_out,
+      duration_ms: Date.now() - started,
+      stdout: out.text,
+      stderr: err.text,
+      stdout_truncated: out.truncated || r.truncated,
+      stderr_truncated: err.truncated || r.truncated,
+      ...(r.capped ? { note: "the native Herdr app runs a command for 600 s at most" } : {}),
+    };
+  }
+
   // The workspace the exec tabs go in: the saved one while Herdr still has it, else a new one.
   async function workspace(): Promise<string> {
     const saved = g.state.execWorkspace();
@@ -50,6 +73,9 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
     async exec(params) {
       const { command, stdin, cwd, timeoutMs } = execParams(g.cfg, params, (key) => g.repo(key).path);
       const started = Date.now();
+      // Asked before anything is sent, so a command never runs in both.
+      const pong = await g.herdr("ping", {}, 3000).catch(() => null);
+      if (pong?.herdr_unavailable && pong?.herdr_core) return await viaCore(command, stdin, cwd, timeoutMs, started);
       const dir = resolve(g.cfg.stateDir, "exec", `${started}-${Math.random().toString(36).slice(2, 8)}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const f = (n: string) => resolve(dir, n);
@@ -113,7 +139,8 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
       const file = resolve(dir, `screen-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`);
       const res: any = await ops.exec!({ command: screenCapture.command(file), timeout_ms: 30_000 });
       if (res.exit_code !== 0 || !existsSync(file)) {
-        throw new GatewayError("screenshot_failed", `${String(res.stderr ?? "").trim().slice(-300) || "screencapture made no file"}. The terminal running Herdr needs Screen Recording permission (System Settings > Privacy & Security).`);
+        const who = res.via === "hc" ? "Herdr.app (its core ran the command)" : "The terminal running Herdr";
+        throw new GatewayError("screenshot_failed", `${String(res.stderr ?? "").trim().slice(-300) || "screencapture made no file"}. ${who} needs Screen Recording permission (System Settings > Privacy & Security).`);
       }
       const shots = readdirSync(dir).filter((n) => /^screen-.*\.jpg$/.test(n)).sort();
       for (const old of shots.slice(0, Math.max(0, shots.length - KEEP_SHOTS))) rmSync(resolve(dir, old), { force: true });
