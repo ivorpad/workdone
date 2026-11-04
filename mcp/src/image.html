@@ -22,6 +22,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { padding: 12px 16px; }
+  video { display: block; max-width: 100%; border-radius: 8px; background: #000; }
   img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
   .note { color: var(--muted); font-size: 12.5px; margin-top: 6px; word-break: break-all; }
   .bad { color: var(--stop); font-weight: 600; }
@@ -31,6 +32,7 @@
 <body>
 <main>
   <div id="loading" class="note">Loading…</div>
+  <video id="video" controls muted playsinline hidden></video>
   <img id="img" alt="" hidden>
   <div id="caption" class="note" hidden></div>
   <div id="error" class="bad" hidden></div>
@@ -118,6 +120,30 @@
     };
     el.src = "data:" + img.mime + ";base64," + img.data;
     el.hidden = false;
+    // A recording: play the clip, and keep the frames below it. If the host won't play it
+    // (its CSP or codecs), the frames are what the owner sees.
+    const clip = img.video;
+    if (clip && typeof clip.data === "string") {
+      const v = $("video");
+      let triedBlob = false;
+      v.onerror = () => {
+        if (!triedBlob && typeof Blob === "function" && typeof URL.createObjectURL === "function") {
+          triedBlob = true;
+          try {
+            const bin = atob(clip.data);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            v.src = URL.createObjectURL(new Blob([bytes], { type: clip.mime }));
+            return;
+          } catch (e) {}
+        }
+        v.hidden = true;
+        $("caption").textContent += " · this chat can't play the clip, so here are its frames";
+      };
+      v.src = "data:" + clip.mime + ";base64," + clip.data;
+      v.hidden = false;
+      if (s.video && s.video.size) $("caption").textContent = [s.machine, s.video.path].filter(Boolean).join(": ") + " · " + Math.round(s.video.size / 1024) + " KB";
+    }
   }
 
   // The content's height, not the document's: that one never drops below the frame's.

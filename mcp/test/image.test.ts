@@ -12,11 +12,13 @@ const target = { user: "ivor", host: "mac.example.ts.net", identityFile: "/k", k
 const cfg = parseConfig({ listen: { host: "127.0.0.1", port: 8787 }, machines: { mac: target, ovh: { ...target, host: "127.0.0.1" } } });
 
 const PNG = "iVBORw0KGgo=";
+const CLIP = "AAAAGGZ0eXBtcDQy";
 const calls: Array<[string, string, Record<string, unknown>]> = [];
 const fake: CallGateway = async (machine, op, params) => {
   calls.push([machine, op, params]);
   if (op === "screenshot" && machine === "ovh") return { ok: false, error: { code: "capability_disabled", message: "screenshots need macOS" } };
   if (String(params.path).endsWith("big.png")) return { ok: false, error: { code: "too_large", message: "image is 4000000 bytes; the limit is 3000000" } };
+  if (op === "record_screen") return { ok: true, result: { path: "/Users/me/src/tries/f.jpg", size: 9, kind: "image", image: { mime: "image/jpeg", data: PNG }, seconds: 3, video: { path: "/Users/me/src/tries/c.mp4", size: 12, mime: "video/mp4", data: CLIP } } };
   return { ok: true, result: { path: "/Users/me/src/tries/shot.png", size: 9, modified: "2026-10-06T07:00:00.000Z", kind: "image", image: { mime: "image/png", data: PNG } } };
 };
 const handler = createHandler(cfg, fake);
@@ -32,6 +34,19 @@ async function client() {
   }));
   return c;
 }
+
+describe("record_screen", () => {
+  test("the model gets the frames and the clip's path, the card alone gets the clip", async () => {
+    const c = await client();
+    const r = (await c.callTool({ name: "record_screen", arguments: { machine: "mac", seconds: 3 } })) as any;
+    expect(calls.at(-1)).toEqual(["mac", "record_screen", { seconds: 3 }]);
+    expect(r.content[1]).toEqual({ type: "image", data: PNG, mimeType: "image/jpeg" });
+    expect(r._meta[IMAGE_META]).toEqual({ mime: "image/jpeg", data: PNG, video: { mime: "video/mp4", data: CLIP } });
+    expect(r.structuredContent.video).toEqual({ path: "/Users/me/src/tries/c.mp4", size: 12 });
+    expect(JSON.stringify(r.content) + JSON.stringify(r.structuredContent)).not.toContain(CLIP);
+    await c.close();
+  });
+});
 
 describe("show_image", () => {
   test("the model gets the image, the card gets the bytes in _meta only", async () => {

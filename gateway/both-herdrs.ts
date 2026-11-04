@@ -20,6 +20,11 @@ import { StateStore } from "./state.ts";
 
 // Ghostty's herdr is not running here: nothing reached it.
 export const herdrAbsent = (err: unknown) => err instanceof GatewayError && err.code === "herdr_unavailable" && unsent(err);
+// Turned off in the config ("herdr": false): absent, and not worth a note on every list.
+const herdrOff = (err: unknown) => herdrAbsent(err) && ((err as GatewayError).details as { off?: unknown } | undefined)?.off === true;
+export const offHerdr: HerdrCall = async () => {
+  throw new GatewayError("herdr_unavailable", "Ghostty's herdr is turned off on this machine (\"herdr\": false in gateway.json)", { unsent: true, off: true });
+};
 
 // Worktrees without Ghostty's herdr. Tests leave it out.
 export interface LocalOps {
@@ -84,7 +89,7 @@ export function bothHerdrs(legacy: HerdrCall, core: HerdrCall & { subscribe?: Su
   const both = async (method: string, params: Record<string, unknown>, key: string, timeoutMs?: number) => {
     const [l, c] = await Promise.allSettled([legacy(method, params, timeoutMs), core(method, params, timeoutMs)]);
     if (l.status === "rejected" && c.status === "rejected") throw l.reason;
-    const unavailable = [...(l.status === "rejected" ? ["herdr"] : []), ...(c.status === "rejected" ? ["hc"] : [])];
+    const unavailable = [...(l.status === "rejected" && !herdrOff(l.reason) ? ["herdr"] : []), ...(c.status === "rejected" ? ["hc"] : [])];
     const base = l.status === "fulfilled" ? l.value : c.status === "fulfilled" ? c.value : {};
     return { ...base, [key]: [...(l.status === "fulfilled" ? l.value?.[key] ?? [] : []), ...(c.status === "fulfilled" ? c.value?.[key] ?? [] : [])], ...(unavailable.length ? { unavailable } : {}) };
   };
@@ -117,7 +122,7 @@ export function bothHerdrs(legacy: HerdrCall, core: HerdrCall & { subscribe?: Su
         const [l, c] = await Promise.allSettled([legacy(method, params, timeoutMs), core(method, params, timeoutMs)]);
         if (l.status === "rejected" && c.status === "rejected") throw l.reason;
         const pong = l.status === "fulfilled" ? l.value : { type: "pong", version: null, protocol: null, herdr_unavailable: true };
-        return { ...pong, herdr_core: c.status === "fulfilled" ? c.value.herdr_core : null };
+        return { ...pong, ...(l.status === "rejected" && herdrOff(l.reason) ? { herdr_off: true } : {}), herdr_core: c.status === "fulfilled" ? c.value.herdr_core : null };
       }
       case "agent.get":
         return legacy(method, params, timeoutMs).catch(async (err) => {
@@ -166,7 +171,7 @@ export function bothHerdrs(legacy: HerdrCall, core: HerdrCall & { subscribe?: Su
 // The Herdr a gateway process talks to: Ghostty's herdr and, unless the config turns it
 // off, the native app's core. The session hc doesn't know comes from the hook's hello.
 export function gatewayHerdr(cfg: GatewayConfig): HerdrCall {
-  const legacy = herdrSocket(cfg.herdrSocketPath);
+  const legacy = cfg.herdrOff ? offHerdr : herdrSocket(cfg.herdrSocketPath);
   if (cfg.hcSocketPath === null) return legacy;
   const store = new StateStore(cfg.stateDir);
   const core = coreHerdr(hcClient(cfg.hcSocketPath), { session: (paneId) => store.hooks()[paneId] ?? null });

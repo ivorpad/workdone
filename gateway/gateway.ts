@@ -269,6 +269,8 @@ export class Gateway {
           // What runs where now, as against what the config allows (capabilities): Ghostty's
           // herdr may be stopped on a machine that moved to the native app (both-herdrs.ts).
           herdr_running: pong.herdr_unavailable !== true,
+          // Off on purpose ("herdr": false), as against stopped or crashed.
+          ...(pong.herdr_off ? { herdr_off: true } : {}),
           runs_on: {
             exec: !cfg.allowExec ? null : !cfg.execInPane ? "ssh" : pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,
             agents: pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,

@@ -144,6 +144,9 @@ export function hostOps(cfg: GatewayConfig, repoPath: (key: string) => string): 
     async screenshot() {
       throw new GatewayError("capability_disabled", "screenshots need execInPane in the gateway config, on macOS");
     },
+    async record_screen() {
+      throw new GatewayError("capability_disabled", "screen recordings need execInPane in the gateway config, on macOS");
+    },
 
     async list_dir(params) {
       needRead(cfg);

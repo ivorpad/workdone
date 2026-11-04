@@ -94,6 +94,27 @@ test("a screenshot is taken in a pane, kept under the first root and returned as
   }
 });
 
+test("a recording keeps the clip and its frames, drops the .mov, and returns the frames as the image with the clip beside it", async () => {
+  const { gw, root } = setup();
+  const saved = { ...screenCapture };
+  screenCapture.platform = "darwin";
+  // The real ffmpeg steps on a generated test clip in place of the screen.
+  const real = saved.record;
+  screenCapture.record = (mov, mp4, frames, seconds) =>
+    `ffmpeg -nostdin -loglevel error -y -f lavfi -i testsrc=size=320x200:rate=10 -t ${seconds} -c:v libx264 -pix_fmt yuv420p '${mov}' && ` + real(mov, mp4, frames, seconds).split(" && ").slice(1).join(" && ");
+  try {
+    const res: any = await gw.handle("record_screen", { seconds: 2 });
+    expect(res.kind).toBe("image");
+    expect(res.image.mime).toBe("image/jpeg");
+    expect(res.video).toMatchObject({ mime: "video/mp4", path: expect.stringMatching(/workdone-screenshots\/screen-.*\.mp4$/) });
+    expect(Buffer.from(res.video.data, "base64").subarray(4, 8).toString()).toBe("ftyp");
+    expect(readdirSync(join(root, "workdone-screenshots")).filter((n) => n.endsWith(".mov"))).toEqual([]);
+    await expect(gw.handle("record_screen", { seconds: 31 })).rejects.toMatchObject({ code: "bad_request" });
+  } finally {
+    Object.assign(screenCapture, saved);
+  }
+}, 60_000);
+
 test("a failed capture says so, with the permission hint", async () => {
   const { gw } = setup();
   const saved = { ...screenCapture };

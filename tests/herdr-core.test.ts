@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
 import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
-import { bothHerdrs } from "../gateway/both-herdrs.ts";
+import { bothHerdrs, offHerdr } from "../gateway/both-herdrs.ts";
 import { addWorktree, listWorktrees } from "../gateway/git-worktrees.ts";
 import { coreHerdr, hcRecord } from "../gateway/herdr-core.ts";
 import { hcClient } from "../gateway/hc-socket.ts";
@@ -267,6 +267,23 @@ describe("a machine without Ghostty's herdr: the native app does its part", () =
     expect(res.workspaces).toMatchObject([{ workspace_id: "hc:sp1", label: "app", tabs: [{ tab_id: "hc:tb1", label: "fix", panes: [{ pane_id: "hc:t11" }] }] }]);
     expect(res.unavailable).toEqual(["herdr"]);
     expect((await gw.handle("overview", {}) as any).unavailable).toEqual(["herdr"]);
+  });
+
+  test(`"herdr": false: lists don't call Ghostty's herdr missing, exec still runs in the app, and its old watches close`, async () => {
+    const root = realpathSync(tmp());
+    const core = fakeCore([claude()]);
+    const { gw, state } = gateway(bothHerdrs(offHerdr, coreHerdr(hcClient(core.path))), { allowedRoots: [root, "/srv/allowed"], allowExec: true, execInPane: true, shell: "/bin/zsh" });
+    expect(loadConfig({ herdr: false, allowedRoots: [root] } as any).herdrOff).toBe(true);
+    const list: any = await gw.handle("list_agents", {});
+    expect(list.agents.map((a: any) => a.pane_id)).toEqual(["hc:t11"]);
+    expect(list.unavailable).toBeUndefined();
+    expect(list.unavailable_note).toBeUndefined();
+    expect(await gw.handle("bridge_status", {})).toMatchObject({ herdr_running: false, herdr_off: true, runs_on: { exec: "hc", agents: "hc" } });
+    expect(await gw.handle("exec", { command: "true" })).toMatchObject({ via: "hc", exit_code: 0 });
+    const since = new Date(Date.now() - 60_000).toISOString();
+    writeFileSync(join(state, "watch.json"), JSON.stringify({ "w1:p1": { name: "fixer", cwd: "/srv/allowed/app", since, last_status: "working" } }));
+    await gw.handle("watch_poll", {});
+    expect(JSON.parse(readFileSync(join(state, "watch.json"), "utf8"))).toEqual({});
   });
 
   test("worktrees are listed and made with git, the new one in a space of the app", async () => {
