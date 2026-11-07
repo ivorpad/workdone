@@ -15,7 +15,7 @@ It is message passing between two collaborators, not a live call: nothing blocks
 
 ## Sending a message
 
-1. Check you're in a Herdr pane: `echo "$HERDR_PANE_ID"` prints something like `w5M:pA`. If it's empty, WorkDone can't tell which agent you are; say so and stop.
+1. Check you're in a Herdr pane: `echo "$HERDR_PANE_ID"` prints something like `w5M:pA`. In the native Herdr app (hc) it's empty and `echo "$HC_TERMINAL_ID"` prints something like `t6h` instead: your pane ID is then `hc:t6h`. If both are empty, WorkDone can't tell which agent you are; say so and stop.
 2. Find the command: `command -v workdone-tell`, or the repo copy at `~/src/tries/2026-09-25-tailscale-chatgpt-mcp/scripts/tell.sh`.
 3. Send **one** self-contained message:
 
@@ -34,7 +34,7 @@ It is message passing between two collaborators, not a live call: nothing blocks
 | Output | Meaning | What to do |
 |---|---|---|
 | `"linked": false` | No ChatGPT chat holds this agent | Only a chat subscribed to `agent.message` gets it. If no answer comes, tell the owner to link one: in ChatGPT, `@WorkDone link this chat with <your pane ID or name> (take it over)`. Then carry on without it. |
-| `not in a Herdr pane` (exit 2) | `$HERDR_PANE_ID` is unset | You're not running inside Herdr; the link can't work here. |
+| `not in a Herdr pane` (exit 2) | `$HERDR_PANE_ID` and `$HC_TERMINAL_ID` are unset | You're not running inside Herdr; the link can't work here. |
 | `not_found` | WorkDone can't see this pane | The pane is outside the machine's allowed roots, or Herdr doesn't list it. Say so. |
 | queued, but no answer comes | No chat is subscribed to `agent.message` and the linked chat's card isn't open in a browser | Nothing to fix on your side; mention it if the owner is waiting on the answer. |
 
@@ -67,7 +67,7 @@ WorkDone also enforces some of this: after each wake the chat may send you one m
 The owner says: "You're linked with my ChatGPT chat. Ask it whether we should move the retry logic into the client or keep it in the worker, then do what it says."
 
 ```sh
-echo "$HERDR_PANE_ID"      # w7Q:p2
+echo "$HERDR_PANE_ID"      # w7Q:p2  (empty in hc: echo "$HC_TERMINAL_ID" instead)
 workdone-tell "Claude in ~/src/relay here. Question: retries for outbound webhooks live in the worker (src/worker/deliver.ts, exponential backoff, 5 tries). The client (src/client/http.ts) has none. Should retry move into the client, stay in the worker, or both? Constraints: deliveries must not duplicate; the worker already dedupes by event id. Answer with your choice and one paragraph why."
 ```
 

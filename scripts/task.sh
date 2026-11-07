@@ -2,7 +2,8 @@
 # Report this agent's coordination task to WorkDone (docs/coordination.md). The --token
 # from the task slice in your prompt is the authorization: it names one task binding and
 # works from any shell, including Claude Code and Codex shell tools that don't pass
-# HERDR_PANE_ID on. Without a token, HERDR_PANE_ID works only for a task nobody bound.
+# HERDR_PANE_ID on. Without a token, the pane (HERDR_PANE_ID, else hc:$HC_TERMINAL_ID in the
+# native Herdr app) works only for a task nobody bound.
 # With no JSON it prints your task and the status of what it depends on.
 #
 # usage: workdone-task --token wdt_... '{"status":"waiting_dependency","blocker":"needs #772","blocker_kind":"dependency"}'
@@ -23,10 +24,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -le 1 ] || { echo "$usage" >&2; exit 2; }
-[ -n "$token" ] || [ -n "${HERDR_PANE_ID:-}" ] || { echo "task: pass --token from your task slice (HERDR_PANE_ID is unset here too)" >&2; exit 2; }
+pane=${HERDR_PANE_ID:-}
+[ -n "$pane" ] || [ -z "${HC_TERMINAL_ID:-}" ] || pane="hc:$HC_TERMINAL_ID"
+[ -n "$token" ] || [ -n "$pane" ] || { echo "task: pass --token from your task slice (HERDR_PANE_ID and HC_TERMINAL_ID are unset here too)" >&2; exit 2; }
 launcher=${HERDR_GATEWAY_LAUNCHER:-$HOME/.local/libexec/herdr-chatgpt/herdr-gateway-launcher.sh}
 bun=$(cat "$(dirname "$launcher")/bun-path" 2>/dev/null || command -v bun)
-msg=$(WORKDONE_TOKEN_ARG="$token" "$bun" -e '
+msg=$(WORKDONE_TOKEN_ARG="$token" WORKDONE_PANE_ARG="$pane" "$bun" -e '
 const raw = process.argv[1] ?? "";
 let delta = {};
 if (raw.trim()) {
@@ -34,7 +37,7 @@ if (raw.trim()) {
   if (!delta || typeof delta !== "object" || Array.isArray(delta)) { console.error("task: the argument must be a JSON object"); process.exit(2); }
 }
 const { token: _t, pane_id: _p, ...rest } = delta;
-const who = process.env.WORKDONE_TOKEN_ARG ? { token: process.env.WORKDONE_TOKEN_ARG } : { pane_id: process.env.HERDR_PANE_ID };
+const who = process.env.WORKDONE_TOKEN_ARG ? { token: process.env.WORKDONE_TOKEN_ARG } : { pane_id: process.env.WORKDONE_PANE_ARG };
 process.stdout.write(JSON.stringify({ id: "task", op: "coord_report", params: { ...rest, ...who } }) + "\n");
 ' "${1:-}")
 printf '%s\n' "$msg" | "$launcher"
