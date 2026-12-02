@@ -13,11 +13,11 @@
 //   "done" until the next prompt, and turns WorkDone starts are tracked as busy.
 // - Cursor's status: it reports none, so its screen decides (rex-records.ts).
 
-import { hostname } from "node:os";
 import { claudeSessionOf, cursorSessionOf, startedAt } from "./agent-sessions.ts";
 import { AGENT_CLIS, AGENT_NAME_RE, GatewayError, type GatewayConfig, type RexCall } from "./config.ts";
 import { addWorktree, listWorktrees, removeWorktree } from "./git-worktrees.ts";
 import { isRexId, kindOf, processGroup, rexRecord, rootStatus, runsShell, vtToAnsi, type BlockFacts, type Proc, type SessionOf, type StatusRecord } from "./rex-records.ts";
+import { machineName, showSession } from "./rex-app.ts";
 import { findRex, pool, rexCli, type RexRun } from "./rex-cli.ts";
 import { rexSubscribe, type Subscribe } from "./rex-events.ts";
 import { StateStore } from "./state.ts";
@@ -244,9 +244,24 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
         if (typeof params.text !== "string") throw new GatewayError("invalid_params", "text is required");
         // Typing into a menu would answer it.
         if (a.agent_status === "blocked") throw new GatewayError("agent_blocked", `agent ${a.pane_id} is waiting on a menu; answer it first`);
+        const report = async () => rootStatus((await blockCall(a.pane_id, "program_status").catch(() => null))?.records ?? []);
+        const before = await report();
         await type(a.pane_id, params.text);
-        await Bun.sleep(150);
+        // A CLI still taking in a paste swallows an Enter that comes too soon (seen on a
+        // slower Linux box: the prompt sat in Claude Code's input).
+        await Bun.sleep(params.text.includes("\n") ? 500 : 150);
         await keys(a.pane_id, ["enter"]);
+        // A CLI that reports to Rex reports the submitted prompt. Without a new report, one
+        // more Enter: on an input box already emptied it sends nothing.
+        if (before) {
+          let moved = false;
+          for (const end = Date.now() + 3000; !moved && Date.now() < end; ) {
+            await Bun.sleep(250);
+            const now = await report();
+            moved = !!now && (now.updated_at !== before.updated_at || now.state !== before.state);
+          }
+          if (!moved) await keys(a.pane_id, ["enter"]);
+        }
         const w = params.wait && typeof params.wait === "object" ? (params.wait as { timeout_ms?: unknown }) : null;
         if (w) {
           const ms = typeof w.timeout_ms === "number" && w.timeout_ms > 0 ? w.timeout_ms : 60_000;
@@ -439,34 +454,9 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
     }
   };
 
-  // The Rex app clients of this machine (by label), else the only app client, show the session.
-  // A client with Remote Control off refuses; the focus inside Rex still happened.
-  const showOnApp = async (sessionId: string, windowId?: string) => {
-    const clients: any[] = (await api("client.list").catch(() => null))?.clients ?? [];
-    // client.list puts what an app says about itself (kind, label: the Mac's name) under info.
-    const apps = clients.filter((c) => c.info?.kind === "app");
-    const me = (opts.machineName ?? machineName)();
-    const mine = apps.filter((c) => c.info?.label === me);
-    const targets = mine.length ? mine : apps.length === 1 ? apps : [];
-    if (!targets.length) return { shown: false, reason: "no Rex app client of this machine is connected" };
-    const errors: string[] = [];
-    for (const c of targets) {
-      await run(["-C", c.client_id, "do", "session.select", `session_id=${sessionId}`, ...(windowId ? [`window_id=${windowId}`] : [])]).catch((err) => errors.push(String((err as Error).message).slice(0, 200)));
-    }
-    return errors.length ? { shown: false, reason: errors[0] } : { shown: true, clients: targets.map((c) => c.info?.label ?? c.client_id) };
-  };
+  const showOnApp = (sessionId: string, windowId?: string) => showSession(run, sessionId, windowId, (opts.machineName ?? machineName)());
 
   return Object.assign(call, { subscribe: rexSubscribe(opts.bin ?? "rex") });
-}
-
-// The Mac's name as the Rex app labels its client ("MacBook Pro"); the host name elsewhere.
-function machineName(): string {
-  if (process.platform === "darwin") {
-    const r = Bun.spawnSync(["/usr/sbin/scutil", "--get", "ComputerName"], { stdout: "pipe", stderr: "ignore" });
-    const n = r.stdout.toString().trim();
-    if (n) return n;
-  }
-  return hostname();
 }
 
 // The Rex a gateway process talks to. The session Rex doesn't know comes from the hook's
