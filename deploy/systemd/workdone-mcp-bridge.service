@@ -1,7 +1,7 @@
 [Unit]
 Description=Forward the Docker-bridge socket to the OAuth MCP listener on loopback
-Requires=workdone-mcp-bridge.socket herdr-mcp.service
-After=workdone-mcp-bridge.socket herdr-mcp.service
+Requires=workdone-mcp-bridge.socket workdone-mcp.service
+After=workdone-mcp-bridge.socket workdone-mcp.service
 
 [Service]
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8789

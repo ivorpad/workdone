@@ -15,17 +15,16 @@ import { approvalPolicy } from "./approval-policy.ts";
 import { attentionOf, screenReply } from "./attention.ts";
 import { parseDialog } from "./dialog.ts";
 import { AGENT_NAME_RE, AGENT_STATUSES, BRANCH_RE, GatewayError, TARGET_RE, paneInScope, worktreePath } from "./config.ts";
-import { subscriberOf, type Subscription } from "./herdr-events.ts";
+import { subscriberOf, type Subscription } from "./rex.ts";
 import type { Gateway } from "./gateway.ts";
 import { optBool, optEnum, optInt, optStr, str, type Op, type Params } from "./params.ts";
 import { childProcesses, gitSummary } from "./process.ts";
-import { showDone, showWatched } from "./sidebar.ts";
 import type { Supervision, Watched } from "./state.ts";
 import { supervise, type SupervisorObservation } from "./supervisor.ts";
 import { agentReply, type Reply } from "./transcript.ts";
 import { watchPoll } from "./jobs.ts";
 import { sendNotification } from "./watcher.ts";
-import { agentView, lastLines, paneView, resultView, textOf, unseen, watchInfo, watchView } from "./views.ts";
+import { agentView, lastLines, paneView, resultView, textOf, watchInfo, watchView } from "./views.ts";
 
 const SETTLED = new Set(["idle", "done"]);
 const SHELL_STARTING = new Set(["agent_pane_busy", "agent_pane_unavailable"]);
@@ -37,13 +36,10 @@ function clip(s: string, max: number): string {
 // An error kept in a result rather than thrown: once an agent started, the spawn stands.
 const failure = (err: unknown) => ({ code: String((err as { code?: unknown })?.code ?? "error"), message: clip(String((err as Error)?.message ?? err), 300) });
 
-// Agents and panes from one consistent read. A Herdr without session.snapshot (before
-// 0.9) answers the two lists instead. Its records are the same AgentInfo and PaneInfo.
+// Agents and panes from one read of Rex.
 async function agentsAndPanes(g: Gateway): Promise<{ agents: any[]; panes: any[] }> {
-  const snap = (await g.herdr("session.snapshot", {}).catch(() => null))?.snapshot;
-  if (Array.isArray(snap?.agents) && Array.isArray(snap?.panes)) return { agents: snap.agents, panes: snap.panes };
-  const [agentRes, paneRes] = await Promise.all([g.herdr("agent.list", {}), g.herdr("pane.list", {})]);
-  return { agents: agentRes.agents ?? [], panes: paneRes.panes ?? [] };
+  const snap = (await g.rex("session.snapshot", {})).snapshot;
+  return { agents: snap?.agents ?? [], panes: snap?.panes ?? [] };
 }
 
 // What to close to get rid of one pane and nothing else: the workspace or tab the
@@ -59,7 +55,7 @@ function closeFor(g: Gateway, pane: any, all: any[]): { kind: "pane" | "tab" | "
   return null;
 }
 
-// Beyond Herdr's status: attention is "dialog" when a menu is up and "question" when
+// Beyond the reported status: attention is "dialog" when a menu is up and "question" when
 // the agent stopped and its latest text asks the owner something; choices is the menu
 // read into options for answer_agent; watch says whether the bridge reports on it.
 // Pass what the caller already read to skip reading it again.
@@ -68,8 +64,8 @@ export async function lifecycle(g: Gateway, agent: any, watched: Record<string, 
   const watch = originalWatch ? { ...originalWatch, approval_policy: approvalPolicy(g.state, agent.pane_id, agent) } : null;
   // The visible screen, with escapes for a menu or as text; never scrollback (see overview).
   const read = async (as: "menu" | "text") =>
-    as === "menu" ? await menuScreen(g.herdr, agent.pane_id).catch(() => "")
-      : known.screen || textOf(await g.herdr("agent.read", { target: agent.pane_id, source: "visible", lines: 60, format: "text", strip_ansi: true }).catch(() => null));
+    as === "menu" ? await menuScreen(g.rex, agent.pane_id).catch(() => "")
+      : known.screen || textOf(await g.rex("agent.read", { target: agent.pane_id, source: "visible", lines: 60, format: "text", strip_ansi: true }).catch(() => null));
   const visibleMenu = parseDialog(await read("menu"));
   if (agent.agent_status === "blocked" || visibleMenu) {
     const menu = visibleMenu;
@@ -77,12 +73,12 @@ export async function lifecycle(g: Gateway, agent: any, watched: Record<string, 
   }
   let text: string | null = null;
   if (SETTLED.has(agent.agent_status)) {
-    const reply = known.reply !== undefined ? known.reply : await agentReply(g.cfg, agent, { herdr: g.herdr, since: watched[agent.pane_id]?.since ?? null }).catch(() => null);
+    const reply = known.reply !== undefined ? known.reply : await agentReply(g.cfg, agent, { rex: g.rex, since: watched[agent.pane_id]?.since ?? null }).catch(() => null);
     if (reply) {
       // A prompt newer than the last answer makes that answer stale.
       text = reply.in_progress ? reply.in_progress.latest_text : reply.text;
     } else {
-      // No transcript: the screen, where a menu Herdr does not flag can be up.
+      // No transcript: the screen, where a menu the CLI does not report can be up.
       const screen = await read("text");
       const menu = parseDialog(screen);
       if (menu) return { attention: "dialog" as const, choices: dialogView(menu), watch };
@@ -94,10 +90,10 @@ export async function lifecycle(g: Gateway, agent: any, watched: Record<string, 
 
 // One line on what an agent is doing or last said, for wait_agent's summary.
 async function progressLine(g: Gateway, agent: any): Promise<string | null> {
-  const reply = await agentReply(g.cfg, agent, { herdr: g.herdr }).catch(() => null);
+  const reply = await agentReply(g.cfg, agent, { rex: g.rex }).catch(() => null);
   const text = reply?.in_progress ? reply.in_progress.latest_text : reply?.text;
   if (text) return clip(text.replace(/\s+/g, " ").trim(), 200);
-  const screen = textOf(await g.herdr("agent.read", { target: agent.pane_id, source: "visible", lines: 20, format: "text", strip_ansi: true }).catch(() => null));
+  const screen = textOf(await g.rex("agent.read", { target: agent.pane_id, source: "visible", lines: 20, format: "text", strip_ansi: true }).catch(() => null));
   const last = screen.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
   return last ? clip(last, 200) : null;
 }
@@ -121,7 +117,7 @@ async function waitAgents(g: Gateway, params: Params) {
   // until given: those states count; by default anything but working does.
   const ready = (status: string) => (until ? until.includes(status) : status !== "working" && status !== "unknown");
   const approved: Record<string, unknown[]> = {};
-  const subscribe = subscriberOf(g.herdr);
+  const subscribe = subscriberOf(g.rex);
   let sub: Subscription | null = null;
   if (subscribe) {
     sub = await subscribe([...agents.map((a: any) => ({ type: "pane.agent_status_changed", pane_id: a.pane_id })), { type: "pane.exited" }, { type: "pane.closed" }]).catch(() => null);
@@ -129,22 +125,22 @@ async function waitAgents(g: Gateway, params: Params) {
   let now: any[] = [];
   try {
     for (;;) {
-      now = await Promise.all(agents.map((a: any) => g.herdr("agent.get", { target: a.pane_id }).then((r) => r.agent ?? r, () => null)));
+      now = await Promise.all(agents.map((a: any) => g.rex("agent.get", { target: a.pane_id }).then((r) => r.agent ?? r, () => null)));
       // A go-ahead menu is not a reason to stop: answer it and keep waiting.
       if (!until || !until.includes("blocked")) {
         for (const [i, a] of now.entries()) {
           if (a?.agent_status !== "blocked") continue;
-          const got = await approveMenus(g.cfg, g.herdr, a.pane_id, "wait_agent", { waitMs: 5000 });
+          const got = await approveMenus(g.cfg, g.rex, a.pane_id, "wait_agent", { waitMs: 5000 });
           if (!got.approved.length) continue;
           (approved[a.name ?? a.pane_id] ??= []).push(...got.approved);
-          now[i] = (await g.herdr("agent.get", { target: a.pane_id }).catch(() => null))?.agent ?? a;
+          now[i] = (await g.rex("agent.get", { target: a.pane_id }).catch(() => null))?.agent ?? a;
         }
       }
       if (now.some((a) => !a || ready(a.agent_status)) || Date.now() >= deadline) break;
       const left = deadline - Date.now();
       if (sub) {
         try {
-          // Also look again every few seconds: a status Herdr did not push still counts.
+          // Also look again every few seconds: a status Rex did not push still counts.
           if (await sub.next(Math.min(left, 5000))) while (await sub.next(0).catch(() => null));
         } catch {
           sub = null;
@@ -182,7 +178,7 @@ const NUDGE_POLICY = "At most one supervisor_nudge per agent session, only when 
 async function diagnose(g: Gateway, a: any, watched: Record<string, Watched>, sup: Record<string, Supervision>) {
   const w = watched[a.pane_id]!;
   const s = sup[a.pane_id];
-  const reply = a.agent ? await agentReply(g.cfg, a, { herdr: g.herdr, since: w.since }).catch(() => null) : null;
+  const reply = a.agent ? await agentReply(g.cfg, a, { rex: g.rex, since: w.since }).catch(() => null) : null;
   const life = a.agent ? await lifecycle(g, a, watched, { reply }) : { attention: null };
   const cp = await checkpoint(g.cfg, a.foreground_cwd ?? a.cwd ?? w.cwd);
   const observation: SupervisorObservation = {
@@ -250,13 +246,13 @@ export function agentOps(g: Gateway): Record<string, Op> {
 
     // Internal, run by an agent on its own machine: a message to the ChatGPT thread whose
     // lease holds its pane, delivered by that thread's watch card. pane_id is the
-    // agent's own pane ($HERDR_PANE_ID).
+    // agent's own pane ($REX_BLOCK).
     async tell(params) {
       const paneId = str(params, "pane_id", TARGET_RE);
       const text = str(params, "text").trim();
       if (!text) throw new GatewayError("invalid_params", "text is empty");
-      // The agent must be one Herdr sees, inside the allowed roots, as for every other op.
-      const agents: any[] = (await g.herdr("agent.list", {})).agents ?? [];
+      // The agent must be one Rex sees, inside the allowed roots, as for every other op.
+      const agents: any[] = (await g.rex("agent.list", {})).agents ?? [];
       if (!agents.some((x) => x.pane_id === paneId && paneInScope(x, g.cfg.allowedRoots))) throw new GatewayError("not_found", `agent ${paneId} not found`);
       const lease = Object.entries(g.state.leases()).find(([, l]) => l.panes.includes(paneId))?.[0];
       // Kept twice: the queue a chat is woken from, and the owner's inbox, which no chat or page has to be open for.
@@ -283,7 +279,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
       const text = str(params, "text").trim();
       if (!text) throw new GatewayError("invalid_params", "text is empty");
       if (text.length > 2000) throw new GatewayError("invalid_params", "text exceeds 2000 characters");
-      const agents: any[] = (await g.herdr("agent.list", {})).agents ?? [];
+      const agents: any[] = (await g.rex("agent.list", {})).agents ?? [];
       const agent = agents.find((x) => x.pane_id === paneId && paneInScope(x, g.cfg.allowedRoots));
       if (!agent) throw new GatewayError("not_found", `agent ${paneId} not found`);
       const held = [...g.leases.labels()].find(([p]) => p === paneId)?.[1] ?? null;
@@ -320,10 +316,10 @@ export function agentOps(g: Gateway): Record<string, Op> {
 
     // Internal, used by the MCP server's notifier rather than by ChatGPT.
     // wait_ms: while nothing is found, wait up to that long for a watched agent to change
-    // (Herdr events) or a browser run to end, so the notifier hears within a second or so.
+    // (Rex events) or a browser run to end, so the notifier hears within a second or so.
     // delivery: "ack" with ack: [event ids] is the reliable mode (jobs.ts watchPoll).
     async watch_poll(params) {
-      return await watchPoll(g.cfg, g.herdr, params);
+      return await watchPoll(g.cfg, g.rex, params);
     },
 
     async wait_agent(params) {
@@ -342,14 +338,12 @@ export function agentOps(g: Gateway): Record<string, Op> {
       const agent = await g.scopedAgent(str(params, "target", TARGET_RE));
       if (optBool(params, "stop", false)) {
         g.state.unwatch(agent.pane_id);
-        showWatched(g.herdr, agent.pane_id, false);
         return { watching: false, agent: agentView(agent) };
       }
       g.state.manage(agent.pane_id, watchInfo(agent), agent);
       if (!g.state.supervision()[agent.pane_id]?.baseline) await g.startSupervision(agent.pane_id, agent.foreground_cwd ?? agent.cwd, agent);
-      showWatched(g.herdr, agent.pane_id, true);
       // Watched agents never wait on a go-ahead, starting with a menu already up.
-      const { approved } = await approveMenus(g.cfg, g.herdr, agent.pane_id, "watch_agent", { waitMs: 20_000 });
+      const { approved } = await approveMenus(g.cfg, g.rex, agent.pane_id, "watch_agent", { waitMs: 20_000 });
       const now = approved.length ? await g.scopedAgent(agent.pane_id) : agent;
       return {
         watching: true,
@@ -359,7 +353,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
     },
 
     async overview() {
-      const res = await g.herdr("agent.list", {});
+      const res = await g.rex("agent.list", {});
       const agents = (res.agents ?? []).filter((a: any) => paneInScope(a, g.cfg.allowedRoots));
       const watched = g.state.watched();
       const git = new Map<string, ReturnType<typeof gitSummary>>();
@@ -369,7 +363,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
           const cwd: string = a.foreground_cwd ?? a.cwd;
           if (!git.has(cwd)) git.set(cwd, gitSummary(g.cfg, cwd));
           const blocked = a.agent_status === "blocked";
-          const [gitInfo, reply] = await Promise.all([git.get(cwd)!, agentReply(g.cfg, a, { herdr: g.herdr, since: watched[a.pane_id]?.since ?? null }).catch(() => null)]);
+          const [gitInfo, reply] = await Promise.all([git.get(cwd)!, agentReply(g.cfg, a, { rex: g.rex, since: watched[a.pane_id]?.since ?? null }).catch(() => null)]);
           if (gitInfo) view.git = gitInfo;
           if (reply) {
             view.last_reply = {
@@ -385,12 +379,12 @@ export function agentOps(g: Gateway): Record<string, Op> {
               ref: reply.ref,
             };
           }
-          // Without a transcript, or when a dialog is up, the screen is the only source: the visible
-          // one, since Herdr reads alternate-screen scrollback by scrolling the owner's pane.
+          // Without a transcript, or when a dialog is up, the screen is the only source: the
+          // visible part is enough here.
           let screen = "";
           if (blocked || !reply) {
             const src = blocked ? "detection" : "visible";
-            const read = await g.herdr("agent.read", { target: a.pane_id, source: src, lines: 60, format: "text", strip_ansi: true }).catch(() => null);
+            const read = await g.rex("agent.read", { target: a.pane_id, source: src, lines: 60, format: "text", strip_ansi: true }).catch(() => null);
             if (read) {
               screen = textOf(read);
               view[blocked ? "dialog" : "screen_tail"] = lastLines(screen, blocked ? 25 : 12);
@@ -405,20 +399,19 @@ export function agentOps(g: Gateway): Record<string, Op> {
       );
       const counts: Record<string, number> = {};
       for (const i of items) counts[String(i.status)] = (counts[String(i.status)] ?? 0) + 1;
-      // Watched agents Herdr can't see because they run in the background of their pane.
+      // Watched agents Rex can't see because they run in the background of their pane.
       const seen = new Set(agents.map((a: any) => a.pane_id));
       const background = Object.entries(watched)
         .filter(([id, w]) => !seen.has(id) && (w.last_status === "background" || w.last_status === "stopped"))
         .map(([id, w]) => ({ pane_id: id, name: w.name, agent: w.kind ?? null, status: w.last_status, cwd: w.cwd, watch: watchView(w) }));
-      return { counts, agents: items, ...(background.length ? { background } : {}), ...unseen(res) };
+      return { counts, agents: items, ...(background.length ? { background } : {}) };
     },
 
     // Which agents are finished, and what to close for each if the owner asks to clean
     // up: being listed here is not permission to close. Done means settled, not asking
     // anything, no prompt running, its last turn already reported to the owner, and
     // idle for min_idle_minutes. exited lists panes the bridge made whose agent is gone
-    // and whose shell runs nothing. Changes nothing but a "done" note in Herdr's
-    // sidebar on each done agent.
+    // and whose shell runs nothing. Changes nothing.
     async prunable_agents(params) {
       const minIdle = optInt(params, "min_idle_minutes", 0, 24 * 60) ?? 10;
       const now = Date.now();
@@ -436,7 +429,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
           if (!SETTLED.has(a.agent_status)) return skip(`status ${a.agent_status}`);
           const w = watched[a.pane_id];
           if (w && (!w.managed || w.busy)) return skip("its last turn has not been reported to the owner yet");
-          const reply = await agentReply(g.cfg, a, { herdr: g.herdr }).catch(() => null);
+          const reply = await agentReply(g.cfg, a, { rex: g.rex }).catch(() => null);
           if (reply?.in_progress) return skip(reply.in_progress.interrupted ? "its last prompt was interrupted" : "a prompt is running");
           const { attention } = await lifecycle(g, a, watched, { reply });
           if (attention) return skip(attention === "question" ? "asked the owner a question" : "a menu is up");
@@ -451,7 +444,6 @@ export function agentOps(g: Gateway): Record<string, Op> {
             git: await gitSummary(g.cfg, a.foreground_cwd ?? a.cwd),
             close: closeFor(g, a, allPanes),
           });
-          showDone(g.herdr, a.pane_id);
         }),
       );
       // A pane the bridge made that no agent holds: the agent exited, or went to the
@@ -461,7 +453,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
       const exited: Record<string, unknown>[] = [];
       for (const p of allPanes) {
         if (!mine.has(p.pane_id) || withAgent.has(p.pane_id) || p.agent || !paneInScope(p, g.cfg.allowedRoots)) continue;
-        const info = (await g.herdr("pane.process_info", { pane_id: p.pane_id }).catch(() => null))?.process_info;
+        const info = (await g.rex("pane.process_info", { pane_id: p.pane_id }).catch(() => null))?.process_info;
         if (typeof info?.shell_pid !== "number" || (await childProcesses(g.cfg, info.shell_pid)).length) continue;
         exited.push({ pane_id: p.pane_id, cwd: p.foreground_cwd ?? p.cwd, label: p.label ?? null, close: closeFor(g, p, allPanes) });
       }
@@ -491,7 +483,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
         const key = str(params, "repo");
         const repo = g.repo(key);
         const path = worktreePath(key, repo, branch, g.cfg);
-        const res = await g.herdr("worktree.create", { cwd: repo.path, branch, path, label: name, focus: false }, 60_000);
+        const res = await g.rex("worktree.create", { cwd: repo.path, branch, path, label: name, focus: false }, 60_000);
         for (const [k, id] of [["workspaces", res.workspace?.workspace_id], ["tabs", res.tab?.tab_id], ["panes", res.root_pane?.pane_id]] as const) {
           if (id) g.state.remember(k, id);
         }
@@ -504,24 +496,24 @@ export function agentOps(g: Gateway): Record<string, Op> {
         placed = await g.handle("create_workspace", place);
       }
       const paneId: string | undefined = placed?.pane?.pane_id;
-      if (!paneId) throw new GatewayError("spawn_failed", "Herdr did not return a pane for the new agent");
+      if (!paneId) throw new GatewayError("spawn_failed", "Rex did not return a pane for the new agent");
       // Every op treats a pane outside the allowed roots as missing, so an agent started
       // there could never be prompted or watched. Refuse rather than start it.
-      const at = placed.pane.cwd ? placed.pane : (await g.herdr("pane.get", { pane_id: paneId }).catch(() => null))?.pane;
+      const at = placed.pane.cwd ? placed.pane : (await g.rex("pane.get", { pane_id: paneId }).catch(() => null))?.pane;
       if (!at || !paneInScope(at, g.cfg.allowedRoots)) {
-        throw new GatewayError("path_not_allowed", `the new pane ${paneId} is outside the allowed roots (${g.cfg.allowedRoots.join(", ")}), so no agent was started in it; close it in Herdr`);
+        throw new GatewayError("path_not_allowed", `the new pane ${paneId} is outside the allowed roots (${g.cfg.allowedRoots.join(", ")}), so no agent was started in it; close it in Rex`);
       }
       g.recordLaunch("spawn_agent", paneId, name, launch);
       // Recorded before anything runs in it: only an agent spawned disposable may be
       // closed later without the owner's go-ahead.
       if (disposable) g.state.remember("disposable", paneId);
 
-      // A new pane's shell can take a few seconds to reach its prompt, and Herdr won't
+      // A new pane's shell can take a few seconds to reach its prompt, and Rex won't
       // start an agent before that. agent_not_ready means the agent started but sits at
       // a dialog (e.g. folder trust).
       for (let attempt = 0; ; attempt++) {
         try {
-          await g.herdr("agent.start", { pane_id: paneId, kind, name, args, timeout_ms: Math.min(30_000, left()) }, 45_000);
+          await g.rex("agent.start", { pane_id: paneId, kind, name, args, timeout_ms: Math.min(30_000, left()) }, 45_000);
           break;
         } catch (err) {
           if (!(err instanceof GatewayError)) throw err;
@@ -534,13 +526,13 @@ export function agentOps(g: Gateway): Record<string, Op> {
         }
       }
       const ready = async (ms: number) =>
-        (await g.herdr("agent.wait", { target: paneId, until: ["idle", "done", "blocked"], timeout_ms: Math.max(1000, Math.min(ms, left())) }, ms + 10_000).catch(() => null))?.agent ??
-        (await g.herdr("agent.get", { target: paneId }).catch(() => null))?.agent ?? { agent_status: "unknown" };
+        (await g.rex("agent.wait", { target: paneId, until: ["idle", "done", "blocked"], timeout_ms: Math.max(1000, Math.min(ms, left())) }, ms + 10_000).catch(() => null))?.agent ??
+        (await g.rex("agent.get", { target: paneId }).catch(() => null))?.agent ?? { agent_status: "unknown" };
       let started = await ready(45_000);
       // A new agent can open on menus that only want a go-ahead: folder trust, an update
       // or model notice. Give it, then wait for the agent again.
       // From here the agent runs: nothing below fails the spawn, or a retry would start a second one.
-      const { approved } = await approveMenus(g.cfg, g.herdr, paneId, "spawn_agent", { waitMs: 20_000 }).catch(() => ({ approved: [] as Approval[] }));
+      const { approved } = await approveMenus(g.cfg, g.rex, paneId, "spawn_agent", { waitMs: 20_000 }).catch(() => ({ approved: [] as Approval[] }));
       if (approved.length) started = await ready(30_000);
       const status: string = started.agent_status ?? "unknown";
       let watchError: ReturnType<typeof failure> | null = null;
@@ -548,7 +540,6 @@ export function agentOps(g: Gateway): Record<string, Op> {
         try {
           g.state.manage(paneId, { name, cwd: placed.pane.cwd ?? null, kind, launch, role }, started, true);
           await g.startSupervision(paneId, placed.pane.cwd, started).catch(() => {});
-          showWatched(g.herdr, paneId, true);
         } catch (err) {
           watchError = failure(err);
         }
@@ -565,7 +556,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
         const framed = withCoordinator(kind, prompt, { enabled: optBool(params, "coordinator", g.cfg.coordinatorNote), role, max: g.cfg.maxPromptChars });
         out.coordinator = framed !== null;
         try {
-          // Herdr can report the pane idle a moment before the agent is registered under
+          // Rex can show the pane idle a moment before the agent is registered under
           // its name (pi, behind its update notices): retry that for a few seconds.
           for (let attempt = 0; ; attempt++) {
             try {
@@ -578,7 +569,7 @@ export function agentOps(g: Gateway): Record<string, Op> {
           }
         } catch (err) {
           if (err instanceof GatewayError && err.code === "agent_blocked") {
-            // Started, but at a dialog Herdr does not flag that is not a go-ahead.
+            // Started, but at a dialog the CLI does not report that is not a go-ahead.
             Object.assign(out, { status: "blocked", note: `${err.message}; the prompt was not sent: prompt_agent once it is answered` });
           } else {
             // The agent runs: the spawn stands (its lease, its work), so nothing is spawned

@@ -291,7 +291,7 @@ export function createConsole(deps: ConsoleDeps) {
         break;
       }
       case "focus":
-        // Brings the agent's pane to the front in Herdr on that machine. It changes no steering, so it takes no lease.
+        // Brings the agent's pane to the front in Rex on that machine. It changes no steering, so it takes no lease.
         res = await call(machine, "focus", { kind: "agent", id: target });
         log("focus", `${res.ok ? "focused" : `focus refused (${res.error.code}):`} ${target}`, false);
         break;

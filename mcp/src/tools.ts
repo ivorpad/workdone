@@ -14,8 +14,8 @@ import { registerWakeTest } from "./waketest.ts";
 import { inbox } from "./inbox.ts";
 import { LINKS, WATCH_URI, linkChat, registerWatch } from "./watch.ts";
 
-const target = z.string().describe("Agent name or pane ID (e.g. w3T:pJR) from overview.");
-const paneId = z.string().describe("Pane ID from list_panes, list_workspaces or overview (e.g. w3T:pJR).");
+const target = z.string().describe("Agent name or pane ID (a Rex block ID, e.g. block:01a235d8-61fa-7294-8915-58ed3db90e80) from overview.");
+const paneId = z.string().describe("Pane ID (a Rex block ID, block:…) from list_panes, list_workspaces or overview.");
 const repo = z.string().describe("Repo key from list_repos.");
 const path = z.string().describe("Absolute path or ~/..., inside the machine's allowed roots (see bridge_status).");
 const cwd = z.string().optional().describe("Directory inside the allowed roots. Use this or repo.");
@@ -109,7 +109,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   bridge_status: {
     title: "Bridge status",
-    description: "Check each machine's gateway: Herdr version, allowed roots, repos, agent kinds and which capabilities (exec, file reads and writes, raw pane input, closing anything) are on. Tools behind a capability that is off return capability_disabled.",
+    description: "Check each machine's gateway: its Rex server (version, API revision, sessions), allowed roots, repos, agent kinds and which capabilities (exec, file reads and writes, raw pane input, closing anything) are on. Tools behind a capability that is off return capability_disabled.",
     input: {},
     annotations: READ,
   },
@@ -134,7 +134,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   owed_work: {
     title: "Owed work",
-    description: "Read-only: every piece of work started through WorkDone that is still owed to the user, across conversations and machines, from the gateway's records rather than notifications. Read it (or the owed digest on overview, get_agent, wait_agent, supervisor_status and the calls that start or prompt agents) before acting on agents, after any wake, and before telling the user anything is finished. Per agent: state (needs_you, failed, unread_result, gone, working, open; needs_you also whenever its bound task has a human blocker, shown in task.blocker, whatever its last reply says), status (live Herdr status, gone, or left: it moved outside the allowed roots and is still owed), holder (lease tail, label, origin spawn or claim, live), yours, result_pending, last_result, unanswered messages, task, work (id, title, started_at, started_by, last_turn), settle (the arguments for settle_work: work_id, or target for an agent with no open work) and next (one line on what to do). Also objectives with something to decide, and done agents nobody watches (unwatched_done). Open work stays listed whatever the agent does, until settle_work: its coordination task merged complete is the supervisor's check, not the user's acceptance, and not a GitHub issue closed. For an agent with no open work only a tell, a question or an owed result counts, until a follow-up, settle_work or the owner's dismissal; a plain finished or gone turn does not.",
+    description: "Read-only: every piece of work started through WorkDone that is still owed to the user, across conversations and machines, from the gateway's records rather than notifications. Read it (or the owed digest on overview, get_agent, wait_agent, supervisor_status and the calls that start or prompt agents) before acting on agents, after any wake, and before telling the user anything is finished. Per agent: state (needs_you, failed, unread_result, gone, working, open; needs_you also whenever its bound task has a human blocker, shown in task.blocker, whatever its last reply says), status (live agent status, gone, or left: it moved outside the allowed roots and is still owed), holder (lease tail, label, origin spawn or claim, live), yours, result_pending, last_result, unanswered messages, task, work (id, title, started_at, started_by, last_turn), settle (the arguments for settle_work: work_id, or target for an agent with no open work) and next (one line on what to do). Also objectives with something to decide, and done agents nobody watches (unwatched_done). Open work stays listed whatever the agent does, until settle_work: its coordination task merged complete is the supervisor's check, not the user's acceptance, and not a GitHub issue closed. For an agent with no open work only a tell, a question or an owed result counts, until a follow-up, settle_work or the owner's dismissal; a plain finished or gone turn does not.",
     input: {
       lease: z.string().optional().describe("This conversation's lease, only to mark which items are yours."),
     },
@@ -153,7 +153,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   coord_snapshot: {
     title: "Coordination snapshot",
-    description: "Read-only. The coordination state of objectives planned with coord_update: each objective with its tasks (id, title, status queued | executing | waiting_dependency | verifying | blocked | complete, owner agent, deps, acceptance, evidence, artifacts, blocker, next_action, the worker's structured result, version), unmet_deps, the owner's live Herdr status, ready tasks, waiting and blocked ones, the critical_path, resource leases (e.g. e2e, browser) and their holders, and git state when the objective has a repo. Read this instead of asking a bound agent for status or reading its prose. Work outside an objective is only in owed_work. A waiting_dependency task is waiting, not working, whatever its pane shows.",
+    description: "Read-only. The coordination state of objectives planned with coord_update: each objective with its tasks (id, title, status queued | executing | waiting_dependency | verifying | blocked | complete, owner agent, deps, acceptance, evidence, artifacts, blocker, next_action, the worker's structured result, version), unmet_deps, the owner's live agent status, ready tasks, waiting and blocked ones, the critical_path, resource leases (e.g. e2e, browser) and their holders, and git state when the objective has a repo. Read this instead of asking a bound agent for status or reading its prose. Work outside an objective is only in owed_work. A waiting_dependency task is waiting, not working, whatever its pane shows.",
     input: {
       objective: z.string().optional().describe("One objective id. Omit for all on that machine."),
       view: z.enum(["full", "resume"]).optional().describe("resume: the bounded coordinator view (pending transitions, needs acceptance, protocol problems, human and other blockers, waits, ready, executing, stale resources); evidence by count. Default full."),
@@ -204,7 +204,7 @@ export const TOOLS: Record<string, ToolDef> = {
     description: "Show one agent's status, location, attention (dialog or question, else null), choices (the current menu's numbered options, kind, go_ahead and dialog_id) and watch (its approval policy and last report). blocked can mean either a permission or a question. Re-read this live menu before answer_agent and pass choices.dialog_id as expected_dialog_id.",
     input: {
       target,
-      explain: z.boolean().optional().describe("Also return Herdr's reasoning for the status (rule that matched, skip and fallback reasons). Use it when the status looks wrong for what the screen shows."),
+      explain: z.boolean().optional().describe("Also return what the status comes from: the CLI's own status report to Rex (state, kind, message, when) and the foreground program. Use it when the status looks wrong for what the screen shows."),
     },
     annotations: READ,
   },
@@ -343,13 +343,13 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   list_panes: {
     title: "List panes",
-    description: "Every Herdr pane in allowed directories. A pane is the terminal; an agent is the CLI running in it. Plain shell panes have agent null; a pane with an agent has agent (its CLI) and name. focused marks the pane on the machine's screen, held_by the conversation that holds it. Use the exact pane_id for close.",
+    description: "Every Rex terminal pane in allowed directories. A pane is the terminal; an agent is the CLI running in it. Plain shell panes have agent null; a pane with an agent has agent (its CLI) and name. focused marks the pane on the machine's screen, held_by the conversation that holds it. Use the exact pane_id for close.",
     input: {},
     annotations: READ,
   },
   list_workspaces: {
     title: "List workspaces",
-    description: "The Herdr layout: workspaces, their tabs, and the panes in each, with labels and focus.",
+    description: "The Rex layout: workspaces (Rex sessions), their tabs (Rex windows), and the panes in each, with labels and focus.",
     input: {},
     annotations: READ,
   },
@@ -368,8 +368,8 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   create_workspace: {
     title: "Create workspace",
-    description: "Create a Herdr workspace with one shell pane in a directory (repo or cwd).",
-    input: { repo: repo.optional(), cwd, label, focus: z.boolean().optional().describe("Switch the Herdr window to it (default false).") },
+    description: "Create a workspace (a Rex session) with one shell pane in a directory (repo or cwd).",
+    input: { repo: repo.optional(), cwd, label, focus: z.boolean().optional().describe("Make it the focused one in Rex (default false).") },
     annotations: WRITE,
   },
   create_tab: {
@@ -386,8 +386,8 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   focus: {
     title: "Focus",
-    description: "Bring a pane, tab, workspace or agent to the front in the Herdr window on that machine, and on macOS raise the terminal app that hosts it (terminal in the result says whether that worked).",
-    input: { kind: z.enum(["pane", "tab", "workspace", "agent"]), id: z.string(), raise: z.boolean().optional().describe("Also raise the terminal app (default true). false only switches the pane inside Herdr.") },
+    description: "Bring a pane, tab, workspace or agent to the front on that machine: Rex focuses it and the Rex app there shows its session (app in the result says whether it did; it needs Remote Control on in the app), and on macOS the app is raised (terminal says whether that worked).",
+    input: { kind: z.enum(["pane", "tab", "workspace", "agent"]), id: z.string(), raise: z.boolean().optional().describe("Also raise the Rex app (default true). false only focuses it inside Rex.") },
     annotations: WRITE,
   },
   move_pane: {
@@ -405,10 +405,10 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   close: {
     title: "Close",
-    description: "Close a pane, tab or workspace by its exact ID. Kills what runs in it, agents included. Pane IDs (w3T:pJR) are never reused; one changes only when its pane moves to another workspace. Before closing, tell the owner exactly what goes (agent name, CLI and directory, or a shell pane; list_panes marks the pane on their screen focused) and pass that as expect. Without the close_any capability, only things this bridge created. Unless every pane it closes was spawned disposable, it needs the owner's go-ahead: an agent being finished, prunable, accepted or on prune_close is not one. Without confirm it returns needs_confirmation with a pending id for request_confirmation's approval card and targets, what it would close. Refusals close nothing: agent_working (an agent is mid-turn), target_mismatch (the target is not what expect says), target_changed (it changed while close checked it). The outcome is read back from Herdr: closed, or already_closed when it was closed before; not_closed and close_uncertain mean it may still be open, so never tell the owner it closed. panes names what was closed. Closing settles no work: owed_work keeps it until settle_work.",
+    description: "Close a pane, tab or workspace by its exact ID. Kills what runs in it, agents included. Pane IDs (block:…) are never reused. Before closing, tell the owner exactly what goes (agent name, CLI and directory, or a shell pane; list_panes marks the pane on their screen focused) and pass that as expect. Without the close_any capability, only things this bridge created. Unless every pane it closes was spawned disposable, it needs the owner's go-ahead: an agent being finished, prunable, accepted or on prune_close is not one. Without confirm it returns needs_confirmation with a pending id for request_confirmation's approval card and targets, what it would close. Refusals close nothing: agent_working (an agent is mid-turn), target_mismatch (the target is not what expect says), target_changed (it changed while close checked it). The outcome is read back from Rex: closed, or already_closed when it was closed before; not_closed and close_uncertain mean it may still be open, so never tell the owner it closed. panes names what was closed. Closing settles no work: owed_work keeps it until settle_work.",
     input: {
       kind: layoutKind,
-      id: z.string().describe("The exact pane, tab or workspace ID, e.g. w3T:pJR, w3T:t1 or w3T."),
+      id: z.string().describe("The exact pane, tab or workspace ID: block:…, window:… or session:…."),
       expect: closeExpect,
       even_if_working: z.boolean().optional().describe("Only when the owner said to close it although its agent is working: that kills the turn in progress."),
       confirm: closeConfirm,
@@ -417,7 +417,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   send_pane_input: {
     title: "Send input to pane",
-    description: "Type text and/or keys into any pane, e.g. answer a prompt in a shell, stop a server with ctrl+c, or quit a pager with q. Keys use Herdr names: enter, esc, tab, up, ctrl+c, ctrl+d, f5, pageup. Needs raw pane input.",
+    description: "Type text and/or keys into any pane, e.g. answer a prompt in a shell, stop a server with ctrl+c, or quit a pager with q. Keys use Rex names: enter, esc, tab, up, ctrl+c, ctrl+d, f5, pageup. Needs raw pane input.",
     input: { pane_id: paneId, text: z.string().optional(), keys: z.array(z.string()).max(20).optional(), confirm },
     annotations: DESTRUCTIVE,
   },
@@ -429,7 +429,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   run_command_in_pane: {
     title: "Run command in pane",
-    description: "Type a shell command into a shell pane and press enter, visible in Herdr. Use for servers, watchers and anything long-running; use exec when you want the output back.",
+    description: "Type a shell command into a shell pane and press enter, visible in Rex. Use for servers, watchers and anything long-running; use exec when you want the output back.",
     input: { pane_id: paneId, command: z.string().min(1), confirm },
     annotations: SHELL,
   },
@@ -537,7 +537,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   delete_path: {
     title: "Delete path",
-    description: "Delete a file or folder by moving it into the gateway's trash folder (~/.local/state/herdr-chatgpt/trash), so it can be recovered.",
+    description: "Delete a file or folder by moving it into the gateway's trash folder (~/.local/state/workdone/trash), so it can be recovered.",
     input: { path },
     annotations: DESTRUCTIVE,
   },
@@ -563,7 +563,7 @@ export const TOOLS: Record<string, ToolDef> = {
   },
   create_worktree: {
     title: "Create worktree",
-    description: "Create a Git worktree and Herdr workspace for a branch of a configured repo, in the gateway's worktreeRoot when set, else next to the repo in <repo>.worktrees/<branch> (path_not_allowed when that is outside the allowed roots). spawn_agent with worktree_branch also starts an agent in it.",
+    description: "Create a Git worktree and a workspace (a Rex session) in it for a branch of a configured repo, in the gateway's worktreeRoot when set, else next to the repo in <repo>.worktrees/<branch> (path_not_allowed when that is outside the allowed roots). spawn_agent with worktree_branch also starts an agent in it.",
     input: { repo, branch: z.string().describe("Branch name to create or check out.") },
     annotations: WRITE,
   },
@@ -583,10 +583,10 @@ const WATCHES = new Set(["prompt_agent", "supervisor_nudge", "spawn_agent", "sta
 // onWatch tells the notifier which machine to poll after an agent may have been put on its watch list.
 export function buildServer(call: CallGateway, machines: string[], defaultMachine: string, onWatch?: (machine: string) => void, events?: { service: EventsService; principal: EventPrincipal }, principal?: EventPrincipal): McpServer {
   const server = new McpServer(
-    { name: "herdr-remote", version: "0.22.0" },
+    { name: "workdone", version: "0.23.0" },
     {
       instructions:
-        `Controls Herdr terminal panes, coding agents, files and shell commands on the owner's machines (${machines.join(", ")}). ` +
+        `Controls the coding agents and terminal panes in Rex, files and shell commands on the owner's machines (${machines.join(", ")}). ` +
         "Start with overview (every agent everywhere) or list_workspaces. IDs are per machine: pass the same machine to follow-up calls. " +
         "Several conversations drive agents at once, so each acts only on its own: when the user assigns agents to this conversation, call claim_agents with them and a short label, claim once, keep the lease and pass it on every call that acts on an agent, spawn_agent included (without one it makes a separate lease). Never act on an agent held_by another conversation, and never claim agents the user didn't assign here; needs_lease or not_your_agent means ask the user which agents this conversation may drive. Run agents in parallel: start or prompt every agent first without waiting (spawn_agent; prompt_agent without wait), then wait_agent with all of them in targets and a timeout of 30-60 s. After each return, tell the user in one line per agent what changed (finished, asks, why blocked), act on the ones that need something, and wait again only if the user wants you to follow along. Work started here stays owed until the user accepts or drops it: read owed (on agent results) or owed_work before acting on agents, after any wake and before saying anything is finished; settle_work only on the user's word, and it closes no pane. Never block on one agent while others may need you, and treat timed_out as progress, not failure. prompt_agent with wait=true is for one quick answer from one agent. " +
         "Agents started another way get phone notifications after watch_agent. " +

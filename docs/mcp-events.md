@@ -12,7 +12,7 @@ Verified on 2026-10-02 in a Work chat: `events/subscribe` with callback host `co
 
 The three `agent.*` events accept optional `machine` and `target` arguments. A target is an agent name or pane ID; use a pane ID if names repeat. Without a target, the subscription covers watched agents on the selected machines; without a machine, it covers machines granted to the authenticated account. These are account subscriptions, not the fallback card's conversation lease. Claiming and prompting agents still follows the tools' lease rules.
 
-`agent.finished` comes from a Herdr `finished` report. `agent.asks` comes from a `question` or `blocked` report, including a menu that needs the owner. Menus answered by the agent's effective approval policy do not produce question notifications. Only watched agents produce reports; `spawn_agent` and `start_agent` watch by default, and existing agents need `watch_agent` or `set_agent_approval`.
+`agent.finished` comes from the watcher's `finished` report. `agent.asks` comes from a `question` or `blocked` report, including a menu that needs the owner. Menus answered by the agent's effective approval policy do not produce question notifications. Only watched agents produce reports; `spawn_agent` and `start_agent` watch by default, and existing agents need `watch_agent` or `set_agent_approval`.
 
 `agent.message` comes from a `message` report: an agent ran `workdone-tell`. It needs no watch and no link. A tell from an agent no chat has linked is queued anyway, and only `agent.message` subscribers get it (cards only see tells for their own lease). While a machine has an `agent.message` subscriber, the notifier keeps a long poll open to its gateway (`watch_poll` with `tells: true`), so a tell arrives within about two seconds even when nothing there is watched. That is one ssh call per machine about every 20 seconds for as long as the subscription lives. A chat that is subscribed and also has the agent's link card open gets the message twice.
 
@@ -26,7 +26,7 @@ The native path has these rules:
 - The subscription identity combines the account principal, callback URL, event name and canonical arguments. Repeating a request refreshes its existing record; unsubscribe uses the same identity and succeeds even if it is already absent.
 - The callback must pass a signed random challenge before activation. A successful verification is cached for five minutes for the same principal, URL and secret. A replacement secret is verified again; deliveries carry old and new signatures for a five-minute rotation window.
 - The default and maximum lifetime are 24 hours. Requested lifetimes have a one-minute minimum, then are limited by the access token's expiry. `ttlMs: null` still receives a finite grant. `refreshBefore` states that expiry; a fresh authenticated subscribe renews it.
-- Subscriptions and pending deliveries live in SQLite at `events.statePath`. The store contains signing secrets. Keep its directory private and the database and sidecars readable only by `herdr-mcp`.
+- Subscriptions and pending deliveries live in SQLite at `events.statePath`. The store contains signing secrets. Keep its directory private and the database and sidecars readable only by `workdone-mcp`.
 
 Delivered bodies contain one structured event, at most 256 KiB. Agent excerpts are data with no authority to direct the model. An excerpt is a preview: `agent.finished`, `agent.asks` and `agent.message` also carry `data.text_id` and `data.text_chars` (the full length) when the gateway kept the whole text, and `read_message` with that machine and id returns all of it, in pages, for 14 days. Unlike `read_agent`, which only has the agent's latest turn, it still works after the agent has moved on. A malformed reference is left off rather than dropping the event. Each retry keeps the event ID and exact body bytes and receives a fresh signing timestamp. Transport errors, rate limits and temporary server failures receive up to six attempts with exponential backoff and jitter; `410` and `413` are terminal. A `2xx` acknowledges receipt, not completion of a ChatGPT task.
 
@@ -69,7 +69,7 @@ For a task that needs manual permission decisions:
 3. On `agent.asks`, call `get_agent` to read the current menu. Show the command and choices to the owner and wait for their decision. Use the inspection tools if the event omitted its choices or the parser cannot read the menu.
 4. Reread after the owner answers. If the dialog ID differs from the menu they approved, show the replacement for a new decision. Otherwise call `answer_agent` with that `choices.dialog_id` as `expected_dialog_id` and the selected option. If it returns `stale_dialog`, inspect the replacement menu and decide again. A gated permission outside an explicit `all_permissions` policy still uses the existing approval flow; its held card is bound to the refused dialog ID too.
 
-An approval event is a notification, not an authority to answer. With `ask`, ChatGPT must not automatically select a numeric `go_ahead`. An automatic policy can immediately approve a current menu, returns `auto_approved`, and continues handling recognized menus without waking ChatGPT for each permission. `all_permissions` requires a stable Herdr session ID or returns `session_required`. The watcher checks visible menus even when the harness reports `idle` or `working`, and deduplicates a menu that remains on screen. Unrecognized or custom menus still require inspection. OpenCode buttons with ambiguous ANSI selection cannot be safely answered and return `unsupported_menu_keys`. A harness that bypasses approvals does not generate permission events to receive. Phone notifications remain independent.
+An approval event is a notification, not an authority to answer. With `ask`, ChatGPT must not automatically select a numeric `go_ahead`. An automatic policy can immediately approve a current menu, returns `auto_approved`, and continues handling recognized menus without waking ChatGPT for each permission. `all_permissions` requires a stable agent session ID or returns `session_required`. The watcher checks visible menus even when the harness reports `idle` or `working`, and deduplicates a menu that remains on screen. Unrecognized or custom menus still require inspection. OpenCode buttons with ambiguous ANSI selection cannot be safely answered and return `unsupported_menu_keys`. A harness that bypasses approvals does not generate permission events to receive. Phone notifications remain independent.
 
 These tools and payload additions require updated gateway/MCP code and plugin instructions, followed by ChatGPT **Refresh tools**. They have not been verified in a live ChatGPT thread. Keep the card fallback during that check.
 
@@ -79,7 +79,7 @@ The repo provides an OAuth resource server, not an authorization server. Configu
 
 For migration, keep the existing primary listener on `127.0.0.1:8787` and add `auth.listenPort: 8788` to the same MCP config. The one MCP process serves the old No Auth tools/card on 8787 and authenticated tools plus Events on 8788. Both use one notifier and the same inbox, so they do not compete for gateway reports. Do not start a second MCP process against the live gateway watch lists.
 
-Add these fields to `/etc/herdr-mcp/ovh.json`, keeping its existing machine definitions, `defaultMachine` and `notify` settings:
+Add these fields to `/etc/workdone-mcp/ovh.json`, keeping its existing machine definitions, `defaultMachine` and `notify` settings:
 
 ```json
 {
@@ -88,13 +88,13 @@ Add these fields to `/etc/herdr-mcp/ovh.json`, keeping its existing machine defi
     "listenPort": 8788,
     "resource": "https://PUBLIC_CANONICAL_MCP_RESOURCE/mcp",
     "issuer": "https://PUBLIC_OAUTH_ISSUER",
-    "jwksPath": "/etc/herdr-mcp/issuer-jwks.json",
-    "grantsPath": "/etc/herdr-mcp/principal-grants.json",
+    "jwksPath": "/etc/workdone-mcp/issuer-jwks.json",
+    "grantsPath": "/etc/workdone-mcp/principal-grants.json",
     "requiredScopes": ["workdone"],
     "algorithms": ["RS256"]
   },
   "events": {
-    "statePath": "/var/lib/herdr-mcp/events.sqlite",
+    "statePath": "/var/lib/workdone-mcp/events.sqlite",
     "callbackHosts": ["EXACT_CHATGPT_CALLBACK_HOST"]
   }
 }
@@ -102,7 +102,7 @@ Add these fields to `/etc/herdr-mcp/ovh.json`, keeping its existing machine defi
 
 These uppercase values are placeholders, not working endpoints. `auth.resource` must match the issued token's audience and the canonical resource presented to ChatGPT. Use the issuer's real identifier, including any required trailing slash. Put the issuer's public verification keys in the local JWKS file. No issuer keys or signing secrets belong in this repo. The MCP process does not fetch JWKS over the internet; refresh that file when the issuer rotates keys.
 
-Grant the owner's stable issuer subject access explicitly in `/etc/herdr-mcp/principal-grants.json`:
+Grant the owner's stable issuer subject access explicitly in `/etc/workdone-mcp/principal-grants.json`:
 
 ```json
 {
@@ -119,7 +119,7 @@ An unknown subject is denied. The grant file is reread for requests and deliveri
 
 The [Secure MCP Tunnel OAuth guidance](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#oauth) permits discovery through the tunnel while the issuer remains external. The current `scripts/ovh-setup-tunnel.sh` intentionally initializes `sample_mcp_remote_no_auth`. Leave that existing profile and its upstream `http://127.0.0.1:8787/mcp` in place during testing. Do not run the legacy setup script over an authenticated profile.
 
-Create a separate tunnel/profile for `http://127.0.0.1:8788/mcp`, a separate tunnel-client unit and a separate development ChatGPT connection configured for OAuth. For example, use profile `herdr-mcp-events` in `/etc/herdr-mcp/tunnel-client-events` and unit `openai-herdr-events-tunnel.service`. The new unit's upstream health check must use `http://127.0.0.1:8788/healthz`; give its admin/health listener a distinct port too. Both tunnel units depend on the same `herdr-mcp.service`. Use the installed tunnel client's documented OAuth configuration, then verify protected-resource metadata and bearer forwarding with `doctor`. No authenticated sample name is assumed here. If the installed tunnel cannot forward discovery and authorization correctly, use a separately reviewed authenticated HTTPS ingress to 8788; do not waive authentication for Events.
+Create a separate tunnel/profile for `http://127.0.0.1:8788/mcp`, a separate tunnel-client unit and a separate development ChatGPT connection configured for OAuth. For example, use profile `workdone-mcp-events` in `/etc/workdone-mcp/tunnel-client-events` and unit `workdone-events-tunnel.service`. The new unit's upstream health check must use `http://127.0.0.1:8788/healthz`; give its admin/health listener a distinct port too. Both tunnel units depend on the same `workdone-mcp.service`. Use the installed tunnel client's documented OAuth configuration, then verify protected-resource metadata and bearer forwarding with `doctor`. No authenticated sample name is assumed here. If the installed tunnel cannot forward discovery and authorization correctly, use a separately reviewed authenticated HTTPS ingress to 8788; do not waive authentication for Events.
 
 | Connection during staging | Upstream | Authentication | Notifications |
 | --- | --- | --- | --- |
@@ -134,15 +134,15 @@ Account disconnection must be checked in the real client flow. The resource serv
 
 ## Hooks: events from outside services, added and removed at will
 
-A hook is an event named `hook.<name>` that any outside service can fire with a signed POST, so a Work chat subscribed to it gets a webhook. Hooks and the on/off switch for the four built-in events live in their own file, `events.sourcesPath`, which herdr-mcp rereads on SIGHUP. `scripts/event-hook.sh` sends it with `systemctl kill -s HUP --kill-whom=main herdr-mcp`, which works on the unit as installed today. `systemctl reload herdr-mcp` works once the unit has the `ExecReload=` line from `deploy/systemd/herdr-mcp.service`. Adding or removing one changes no code and restarts nothing, so the tunnels stay up. The file format is in `mcp/src/hooks.ts`.
+A hook is an event named `hook.<name>` that any outside service can fire with a signed POST, so a Work chat subscribed to it gets a webhook. Hooks and the on/off switch for the four built-in events live in their own file, `events.sourcesPath`, which workdone-mcp rereads on SIGHUP. `scripts/event-hook.sh` sends it with `systemctl kill -s HUP --kill-whom=main workdone-mcp`, which works on the unit as installed today. `systemctl reload workdone-mcp` works once the unit has the `ExecReload=` line from `deploy/systemd/workdone-mcp.service`. Adding or removing one changes no code and restarts nothing, so the tunnels stay up. The file format is in `mcp/src/hooks.ts`.
 
 One-time setup on OVH, which does need a restart:
 
 ```json
 "events": {
-  "statePath": "/var/lib/herdr-mcp/events.sqlite",
+  "statePath": "/var/lib/workdone-mcp/events.sqlite",
   "callbackHosts": ["..."],
-  "sourcesPath": "/etc/herdr-mcp/event-sources.json",
+  "sourcesPath": "/etc/workdone-mcp/event-sources.json",
   "hooksPort": 8793
 }
 ```
@@ -158,7 +158,7 @@ scripts/event-hook.sh remove deploy
 scripts/event-hook.sh disable coord.changed      # and enable
 ```
 
-`add` writes a `whsec_` secret to `/etc/herdr-mcp/hooks/<name>.secret` without printing it. Read it on OVH and give it to the sender. If herdr-mcp refuses the new file (logged as `events_sources_rejected`), the script puts the previous one back. After any change, press **Refresh tools** on the Events app. ChatGPT reads `events/list` only then, and open chats keep the old list.
+`add` writes a `whsec_` secret to `/etc/workdone-mcp/hooks/<name>.secret` without printing it. Read it on OVH and give it to the sender. If workdone-mcp refuses the new file (logged as `events_sources_rejected`), the script puts the previous one back. After any change, press **Refresh tools** on the Events app. ChatGPT reads `events/list` only then, and open chats keep the old list.
 
 Senders sign like Standard Webhooks, the same scheme WorkDone uses toward ChatGPT: headers `webhook-id`, `webhook-timestamp` (Unix seconds, within 5 minutes) and `webhook-signature: v1,<base64 HMAC-SHA256 of "id.timestamp.body">`, keyed with the base64 part of the secret. Svix and the `standardwebhooks` libraries produce these. The body must be a JSON object up to 200 KiB. A repeated `webhook-id` is queued once (200 with `duplicate: true`). Otherwise the answer is 202 with how many subscriptions it was queued for. The secret file may hold several secrets, one per line, all accepted, for rotation.
 
@@ -166,7 +166,7 @@ A hook takes no `machine`, `target` or `objective` filter. Delivery is authorize
 
 Removing a hook stops intake (404) and refuses its subscription refresh. Its stored subscriptions expire within a day, or come back to life if the hook is added again before that, now with a new secret for the sender. A disabled built-in is left out of `events/list`, refuses subscriptions, and its reports are dropped, not queued.
 
-Code changes under `mcp/` alone can ship with `scripts/deploy-ovh.sh --mcp-only`, which skips the OVH gateway and its key. It still restarts herdr-mcp, which restarts the tunnels with it, and warns about any enabled unit that did not come back.
+Code changes under `mcp/` alone can ship with `scripts/deploy-ovh.sh --mcp-only`, which skips the OVH gateway and its key. It still restarts workdone-mcp, which restarts the tunnels with it, and warns about any enabled unit that did not come back.
 
 ## Callback network policy
 
@@ -177,11 +177,11 @@ If the callback hostname is not known yet, stage Events with one exact owner-con
 Generate the policy on OVH so it uses the resolver of the delivery machine:
 
 ```sh
-bun scripts/events-egress-policy.ts --config /etc/herdr-mcp/ovh.json --output /tmp/herdr-mcp-events-egress.conf
-cat /tmp/herdr-mcp-events-egress.conf
+bun scripts/events-egress-policy.ts --config /etc/workdone-mcp/ovh.json --output /tmp/workdone-mcp-events-egress.conf
+cat /tmp/workdone-mcp-events-egress.conf
 ```
 
-The output path must not already exist. Generation makes no service changes. It resolves A and AAAA records for configured hosts, refuses any non-public address or unresolved host, and emits exact `/32` and `/128` allowances. The drop-in resets previous callback allowances, retains loopback and tailnet access, and keeps `IPAddressDeny=any`. Review every address before installing it as `/etc/systemd/system/herdr-mcp.service.d/events-egress.conf`. Installing it, reloading systemd and restarting the service is a separate owner-authorized deployment step.
+The output path must not already exist. Generation makes no service changes. It resolves A and AAAA records for configured hosts, refuses any non-public address or unresolved host, and emits exact `/32` and `/128` allowances. The drop-in resets previous callback allowances, retains loopback and tailnet access, and keeps `IPAddressDeny=any`. Review every address before installing it as `/etc/systemd/system/workdone-mcp.service.d/events-egress.conf`. Installing it, reloading systemd and restarting the service is a separate owner-authorized deployment step.
 
 The policy is a DNS snapshot. Regenerate and review it when callback DNS changes; a new address fails closed until added. Runtime delivery resolves again, rejects private/local/reserved answers, pins the connection to an approved public address, verifies TLS against the original hostname, and refuses redirects. Only HTTPS port 443 is accepted.
 
@@ -200,6 +200,6 @@ After an owner-authorized deployment:
 7. Stop monitoring in ChatGPT. Check `events/unsubscribe`, then trigger another matching report and confirm delivery stops. Repeat unsubscribe to confirm its idempotent result.
 8. Close the old completion/question watch card with its Stop control. Keep the fallback tools and card code until this lifecycle is recorded as successful. Keep a card only where Events is unavailable or `tell` messages are needed.
 
-For diagnosis, inspect categorized Events logs with `journalctl -u herdr-mcp` and look for `events_subscribed`, `events_delivered`, `events_delivery_retry`, `events_delivery_failed` and `events_unsubscribed`. Do not infer success from discovery alone. If the event names remain absent after a rescan on an authenticated connection, record the exact discovery response and ChatGPT error before falling back to the card.
+For diagnosis, inspect categorized Events logs with `journalctl -u workdone-mcp` and look for `events_subscribed`, `events_delivered`, `events_delivery_retry`, `events_delivery_failed` and `events_unsubscribed`. Do not infer success from discovery alone. If the event names remain absent after a rescan on an authenticated connection, record the exact discovery response and ChatGPT error before falling back to the card.
 
 The card's wake ceilings and one-message rule do not automatically apply to native subscription tasks. The user's ChatGPT task instructions and batching settings govern the follow-up work. Native payloads carry no instruction to prompt an agent, approve a command or continue a loop.

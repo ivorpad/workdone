@@ -1,14 +1,14 @@
 [Unit]
-Description=Herdr remote MCP server (loopback only)
+Description=WorkDone MCP server (loopback only)
 After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=herdr-mcp
-Group=herdr-mcp
-WorkingDirectory=/opt/herdr-chatgpt-bridge/mcp
-Environment=HERDR_MCP_CONFIG=/etc/herdr-mcp/ovh.json
+User=workdone-mcp
+Group=workdone-mcp
+WorkingDirectory=/opt/workdone/mcp
+Environment=WORKDONE_MCP_CONFIG=/etc/workdone-mcp/ovh.json
 ExecStart=/usr/local/bin/bun --no-env-file src/server.ts
 # Rereads events.sourcesPath only (hooks and disabled events); scripts/event-hook.sh uses it.
 ExecReload=/bin/kill -HUP $MAINPID
@@ -16,8 +16,8 @@ Restart=on-failure
 RestartSec=3
 
 # ssh writes nothing outside its home; give it a private one.
-StateDirectory=herdr-mcp
-Environment=HOME=/var/lib/herdr-mcp
+StateDirectory=workdone-mcp
+Environment=HOME=/var/lib/workdone-mcp
 
 NoNewPrivileges=yes
 ProtectSystem=strict

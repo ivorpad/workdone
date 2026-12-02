@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
-const state = mkdtempSync(join(tmpdir(), "herdr-read-"));
+const state = mkdtempSync(join(tmpdir(), "workdone-read-"));
 const cfg = loadConfig({
   allowedRoots: ["/srv/allowed"], stateDir: state,
   transcriptRoots: [state], cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state],
@@ -20,7 +20,7 @@ const GHOST = "❯ \x1b[0m\x1b[2mcommit it\x1b[0m\n";
 
 function gateway() {
   const reads: any[] = [];
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "agent.get") return { agent: agents[params.target] };
     if (method === "agent.list") return { agents: Object.values(agents) };
     if (method === "agent.read") {
@@ -30,7 +30,7 @@ function gateway() {
     }
     return {};
   };
-  return { gw: new Gateway(cfg, herdr), reads };
+  return { gw: new Gateway(cfg, rex), reads };
 }
 
 describe("read_agent", () => {
@@ -47,10 +47,5 @@ describe("read_agent", () => {
     const res: any = await gw.handle("read_agent", { target: "w1:p1", source: "visible" });
     expect(res.text).toBe("❯ commit it\n");
     expect(reads[0]).toMatchObject({ format: "text", strip_ansi: true });
-  });
-  test("the agent carries Herdr's turn counters, null when Herdr has none", async () => {
-    const { gw } = gateway();
-    expect(((await gw.handle("read_agent", { target: "w1:p1" })) as any).agent).toMatchObject({ completion_seq: 7, state_change_seq: 9 });
-    expect(((await gw.handle("read_agent", { target: "w1:p2" })) as any).agent).toMatchObject({ completion_seq: null, state_change_seq: 3 });
   });
 });

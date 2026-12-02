@@ -9,8 +9,8 @@ Each gateway keeps `coord.json` in its state directory, written under the same l
 - **Objective**: any bounded outcome (an issue, an epic, a research job). It has one supervisor, the lease of the ChatGPT thread that plans it. `take_over: true` moves it to another thread and keeps every task. Taking over an agent (`claim_agents` with `take_over`) moves the pane only, since the objective may plan other agents' tasks: the claim lists under `supervised_elsewhere` each claimed pane whose task belongs to an objective another lease supervises (objective, task, protocol, supervisor, task count, and `next`: the exact `coord_update` to move the objective too, plus the `dispatch: delivered | lost` settle when a prompt is in doubt), and `get_agent` shows the task's `supervisor`. Settling that task's dispatch, binding it or accepting it needs the objective's own `take_over`, on the user's word.
 - **Task**: one executable slice. Fields: `status` (`queued`, `executing`, `waiting_dependency`, `verifying`, `blocked`, `complete`), `owner`, `deps` (task ids, no cycles), `acceptance`, `evidence`, `artifacts`, `blocker` with `blocker_kind`, `next_action`, `result`, `version` and `progress`. `version` moves on anything a supervisor merge could conflict with; `progress` only on substantive work (status, evidence, artifacts, result, blocker, waits, resources held). A heartbeat report moves neither. Each worker has one current slice, and independent workers run in parallel. There is no global lock.
   - `blocker_kind` is one of `dependency`, `resource`, `defect` (needs a `next_action`) or `human`. Only `human` means a person has to act. Approval policies stay separate.
-- **Binding** (an attempt): a task's tie to one agent run. It holds a pane, a Herdr session, a `generation` and a token hash. Reassigning the owner or binding again increments the generation, and the old token stops working.
-  - Each pane has one **current** binding (`coord.json` → `current`): the one most recently bound there. Slices, supervision, `get_agent` and turn attribution all resolve the pane through `currentTaskBinding`. An earlier binding on the pane (a task left in `verifying` when the worker moved on) is history. Its token can still add evidence to its own task, but that task never becomes the pane's current one again, even after the current task completes or is reassigned. A binding issued to another Herdr session is not current for a restarted agent.
+- **Binding** (an attempt): a task's tie to one agent run. It holds a pane, an agent session, a `generation` and a token hash. Reassigning the owner or binding again increments the generation, and the old token stops working.
+  - Each pane has one **current** binding (`coord.json` → `current`): the one most recently bound there. Slices, supervision, `get_agent` and turn attribution all resolve the pane through `currentTaskBinding`. An earlier binding on the pane (a task left in `verifying` when the worker moved on) is history. Its token can still add evidence to its own task, but that task never becomes the pane's current one again, even after the current task completes or is reassigned. A binding issued to another agent session is not current for a restarted agent.
 - **Transitions**: a per-objective log with sequence numbers (`ready`, `needs_acceptance`, `blocked_human`, `missing_report`, `worker_gone`, `resource_stale`, `dispatch_unknown`). Each names its own objective: a resource released in one objective can make another objective's task ready, and that transition is logged and notified there. The notification goes to that objective's supervisor lease with event id `coord:<objective>:<seq>`, never to whichever worker pane caused it, and a newly ready task with no worker still reaches its supervisor. The supervisor acknowledges with `ack_seq`. Anything unacknowledged shows in the resume view. A notification is a hint and never proof the supervisor processed the transition.
 - **Resources**: machine-wide (`coord.json` → `resources`), so `e2e` or a browser port conflicts across objectives too. Every grant has a generation and names the binding (attempt) that holds it. Only that attempt renews or releases it. A later run of the same task is a different holder: rebinding to the same pane and session carries the lease over (same process); rebinding anywhere else marks it `stale` at once. A stale lease is never granted again, not even to the same task, until the supervisor frees it with `null`, because the old process may still be using it. Moving a live lease to another task needs `{task, expected_generation}`. Completing or removing a task frees only what its current run holds; anything an earlier run holds stays stale. A worker releases with `name@generation` so a late release can't free a grant it acquired again since.
 
@@ -18,10 +18,10 @@ Each gateway keeps `coord.json` in its state directory, written under the same l
 
 - **Supervisor binds** with `task: {objective, id}` on `spawn_agent`, `prompt_agent` or `steer_agent`, under the objective's lease. The gateway assigns the pane and issues a token.
 - **Dispatch**: a prompt that carries a slice is a dispatch with an outcome, recorded under its `command_id` (the caller's, or one the gateway makes) with a hash of the operation, pane, task and the caller's text as sent, before the provenance stamp (whose minute changes between retries). Receipts live as long as their attempt and are never evicted; an attempt that has used 1000 is refused (`commands_full`) before anything is sent, and a rebind starts a new attempt and a new retry lifetime.
-  - A new binding is pending until Herdr accepts the prompt, or until a report arrives with its token (proof of delivery).
-  - A definitive Herdr refusal (`agent_busy`, `agent_not_ready`, ...) drops the pending binding and touches nothing else, so a report or merge written meanwhile survives.
-  - A transport failure after sending (`herdr_timeout`, `herdr_closed`, ...) makes the binding current with `protocol: dispatch_unknown` and status left as it was, not executing.
-  - A transport failure before the request left whole counts as a refusal: Herdr acts on a request only once its line ends. A long request goes out in several writes, since a macOS Unix socket takes 8 KB at a time.
+  - A new binding is pending until Rex accepts the prompt, or until a report arrives with its token (proof of delivery).
+  - A definitive refusal (`agent_busy`, `agent_blocked`, ...) drops the pending binding and touches nothing else, so a report or merge written meanwhile survives.
+  - A transport failure after sending (`rex_timeout`, `rex_closed`, ...) makes the binding current with `protocol: dispatch_unknown` and status left as it was, not executing.
+  - A failure before Rex got the request counts as a refusal: `rex_unavailable` when no Rex server answered or the `rex` CLI could not run.
   - While a dispatch is in flight or in doubt, nothing else goes to that pane through WorkDone, bound or plain. That includes a retry with a new `command_id`, and holds across a gateway restart. A report from the run, or `coord_update` with `dispatch: delivered | lost` on the task after reading the agent, settles it.
   - The same `command_id` and text again returns the recorded outcome without sending; other text under that id is `command_conflict`.
   - A settle for an attempt that was superseded meanwhile changes nothing.
@@ -36,7 +36,7 @@ Each gateway keeps `coord.json` in its state directory, written under the same l
   - the exact `workdone-task --token …` command, with an absolute path.
 
   The slice never carries the whole objective.
-- **Worker reports** with `workdone-task --token wdt_… '{…}'`. The token is the authorization: it is scoped to one task binding and generation. `HERDR_PANE_ID` is a convenience for agents whose shells have it, and it works only for an owner with no binding. Claude Code and Codex shell tools don't always pass `HERDR_PANE_ID` on, so the token goes in the slice.
+- **Worker reports** with `workdone-task --token wdt_… '{…}'`. The token is the authorization: it is scoped to one task binding and generation. `REX_BLOCK` is a convenience for agents whose shells have it, and it works only for an owner with no binding. Claude Code and Codex shell tools don't always pass `REX_BLOCK` on, so the token goes in the slice.
 - **Decisions for a person**: a worker that needs the owner to decide or answer something reports it as `blocker` with `blocker_kind: "human"` (and `status: "blocked"` if it can't go on), then ends its turn. That record, not the wording of its last reply, is what WorkDone goes by. A question asked only in prose is not tracked: the turn ends with `missing_report`. The slice says so.
 - **State before acknowledgement**: a report is written under the lock before the command returns, and before any notification is sent. A `result` moves the task to `verifying`. That is not acceptance and not a push: the supervisor checks evidence against acceptance and merges `complete`.
 - **Missing report**: a bound worker whose turn ends (a final answer that asks a question in prose is a turn end too), or whose agent goes away, with no report since its last prompt gets `protocol: missing_report` or `worker_gone`. That is never complete. WorkDone doesn't re-prompt it, so it can't loop.
@@ -90,19 +90,18 @@ Regressions from the 2026-10-06 review (`tests/coord-regressions.test.ts`, `test
 - replay after result, receipts per attempt, more than 500 reports, capacity refusal
 - heartbeats, next_action-only reports, another task's turns, publication and owed results
 
-Regressions from 2026-10-07 (`tests/herdr-socket.test.ts`, `tests/coord-regressions-gateway.test.ts`):
+Regressions from 2026-10-07 (`tests/coord-regressions-gateway.test.ts`):
 
-- a request bigger than the socket buffer arrives whole, and a long bound prompt is delivered with its slice
-- a failure before the request left whole is a refusal (no binding, no `dispatch_unknown`, the same `command_id` retries); one after it is still unknown
+- a failure before Rex got the request is a refusal (no binding, no `dispatch_unknown`, the same `command_id` retries); one after it is still unknown
 - taking over a bound agent moves the pane, not its objective, and the claim says so
 
-Live checks on the Mac: a bound Claude agent reports from its own shell tool, a repeated `report_id` changes nothing, and an unbound prompt reaches Herdr unchanged.
+Live checks on the Mac: a bound Claude agent reports from its own shell tool, a repeated `report_id` changes nothing, and an unbound prompt reaches the agent unchanged.
 
 ## Coverage gaps
 
 The contract covers prompts WorkDone sends. It does not cover:
 - prompts typed into a terminal;
-- agent-to-agent prompts sent with the herdr CLI;
+- agent-to-agent prompts sent with the rex CLI;
 - what an agent does after its turn has started;
 - GitHub. A task `complete`, work `accepted` and `supervisor_status` `landed` are WorkDone's records: `landed` reads git (a commit pushed to its upstream), and nothing reads, closes or reconciles an issue or PR. Reconciling the issue is a separate step outside WorkDone.
 

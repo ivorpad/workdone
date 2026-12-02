@@ -1,11 +1,11 @@
-// The opt-in turn contract through the gateway (docs/coordination.md): what Herdr
+// The opt-in turn contract through the gateway (docs/coordination.md): what Rex
 // receives, what the store keeps, and what a worker's token may do.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { NEXT, owedDigest } from "../gateway/owed.ts";
 import { TOOLS } from "../mcp/src/tools.ts";
@@ -25,7 +25,7 @@ function setup() {
   const prompts: Array<{ target: string; text: string }> = [];
   // What the agent's last answer reads as, for the watcher (no transcripts here).
   let screen = "";
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "agent.read") return { read: { text: screen } };
     if (method === "agent.list") return { agents };
     if (method === "agent.get") return { agent: agents.find((a) => a.pane_id === params.target || a.name === params.target) };
@@ -39,7 +39,7 @@ function setup() {
     }
     return { read: { text: "" } };
   };
-  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), herdr);
+  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), rex);
   const coord = () => JSON.parse(readFileSync(join(state, "coord.json"), "utf8"));
   const tokenIn = (text: string) => /--token (wdt_[A-Za-z0-9_-]+)/.exec(text)?.[1];
   return { g, state, agents, prompts, coord, tokenIn, setScreen: (text: string) => void (screen = text) };
@@ -66,7 +66,7 @@ describe("turn contract", () => {
     expect(prompts[0]!.text).toBe("again");
   });
 
-  test("bound_prompt_gets_slice_and_report_persists, by token alone (no HERDR_PANE_ID)", async () => {
+  test("bound_prompt_gets_slice_and_report_persists, by token alone (no REX_BLOCK)", async () => {
     const { g, prompts, coord, tokenIn } = setup();
     const { lease } = (await g.request("claim_agents", { label: "sup", targets: ["worker-a"] })) as any;
     await g.request("coord_update", plan(lease));
@@ -217,18 +217,18 @@ describe("turn contract", () => {
     expect(TOOLS.prompt_agent!.input.task).toBeDefined();
   });
 
-  test("workdone-task: --token is the identity; HERDR_PANE_ID only without one; JSON can't smuggle either", () => {
+  test("workdone-task: --token is the identity; REX_BLOCK only without one; JSON can't smuggle either", () => {
     const state = mkdtempSync(join(tmpdir(), "cli-"));
     dirs.push(state);
     const launcher = join(state, "launcher.sh");
     writeFileSync(launcher, "#!/bin/sh\ncat\n");
     chmodSync(launcher, 0o755);
-    const run = (args: string[], env: Record<string, string> = {}) => Bun.spawnSync(["sh", "scripts/task.sh", ...args], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, HERDR_GATEWAY_LAUNCHER: launcher, ...env }, cwd: join(import.meta.dir, "..") });
+    const run = (args: string[], env: Record<string, string> = {}) => Bun.spawnSync(["sh", "scripts/task.sh", ...args], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, WORKDONE_GATEWAY_LAUNCHER: launcher, ...env }, cwd: join(import.meta.dir, "..") });
     const t = "wdt_" + "a".repeat(32);
     const sent = JSON.parse(run(["--token", t, '{"status":"executing","token":"wdt_other","pane_id":"w9:p9"}']).stdout.toString());
     expect(sent).toEqual({ id: "task", op: "coord_report", params: { status: "executing", token: t } });
     expect(JSON.parse(run([], { WORKDONE_TASK_TOKEN: t }).stdout.toString()).params).toEqual({ token: t });
-    expect(JSON.parse(run([], { HERDR_PANE_ID: "w1:p1" }).stdout.toString()).params).toEqual({ pane_id: "w1:p1" });
+    expect(JSON.parse(run([], { REX_BLOCK: "w1:p1" }).stdout.toString()).params).toEqual({ pane_id: "w1:p1" });
     expect(run([]).exitCode).toBe(2);
     expect(run(["--token", t, "not json"]).exitCode).toBe(2);
   });

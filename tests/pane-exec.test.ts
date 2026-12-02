@@ -2,20 +2,20 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { paneTiming, screenCapture } from "../gateway/pane-exec.ts";
 
 paneTiming.poll = 10;
 paneTiming.interrupt = 10;
 
-// A fake Herdr whose panes run what is typed into them with a real zsh, as a pane would.
+// A fake Rex whose panes run what is typed into them with a real zsh, as a pane would.
 function setup() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-pexec-root-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "workdone-pexec-root-")));
   const calls: Array<[string, any]> = [];
   let n = 0;
   const running: Array<ReturnType<typeof Bun.spawn>> = [];
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     calls.push([method, params]);
     switch (method) {
       case "workspace.list":
@@ -33,8 +33,8 @@ function setup() {
         return {};
     }
   };
-  const cfg = loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "herdr-pexec-state-")), allowExec: true, allowFileRead: true, execInPane: true });
-  return { gw: new Gateway(cfg, herdr), calls, root };
+  const cfg = loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "workdone-pexec-state-")), allowExec: true, allowFileRead: true, execInPane: true });
+  return { gw: new Gateway(cfg, rex), calls, root };
 }
 
 test("a command runs in a pane tab and comes back with its output and exit code", async () => {
@@ -42,11 +42,10 @@ test("a command runs in a pane tab and comes back with its output and exit code"
   const res: any = await gw.handle("exec", { command: "echo out; echo err >&2; exit 3" });
   expect(res).toMatchObject({ via: "pane", cwd: root, exit_code: 3, timed_out: false, stdout: "out\n", stderr: "err\n" });
   const methods = calls.map(([m]) => m);
-  // ping first: a Herdr that answers it runs the command in a pane.
-  expect(methods).toEqual(["ping", "workspace.create", "tab.create", "pane.send_input", "tab.close"]);
-  expect(calls[2]![1]).toMatchObject({ workspace_id: "wX", cwd: root, focus: false });
+  expect(methods).toEqual(["workspace.create", "tab.create", "pane.send_input", "tab.close"]);
+  expect(calls[1]![1]).toMatchObject({ workspace_id: "wX", cwd: root, focus: false });
   // Out of history, in a subshell, output to files.
-  expect(calls[3]![1].text).toMatch(/^ \( source '.+\/cmd\.zsh' \) </);
+  expect(calls[2]![1].text).toMatch(/^ \( source '.+\/cmd\.zsh' \) </);
 });
 
 test("stdin, quotes and several lines reach the command unchanged", async () => {
@@ -63,10 +62,10 @@ test("a command past its timeout is interrupted and the tab still closes", async
   expect(calls.some(([m, p]) => m === "pane.send_input" && p.keys?.includes("ctrl+c"))).toBe(true);
 });
 
-test("the exec workspace is reused while Herdr still has it", async () => {
+test("the exec workspace is reused while Rex still has it", async () => {
   const { gw, calls } = setup();
   await gw.handle("exec", { command: "true" });
-  (gw as any).herdr = async (method: string, params: any) => {
+  (gw as any).rex = async (method: string, params: any) => {
     calls.push([method, params]);
     if (method === "workspace.list") return { workspaces: [{ workspace_id: "wX" }] };
     if (method === "tab.create") return { tab: { tab_id: "wX:t9" }, root_pane: { pane_id: "wX:p9" } };
@@ -155,15 +154,15 @@ test("off macOS, or without execInPane, screenshot is refused", async () => {
   } finally {
     Object.assign(screenCapture, saved);
   }
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-noshot-")));
-  const plain = new Gateway(loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "herdr-noshot-state-")), allowExec: true }), async () => ({}));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "workdone-noshot-")));
+  const plain = new Gateway(loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "workdone-noshot-state-")), allowExec: true }), async () => ({}));
   await expect(plain.handle("screenshot", {})).rejects.toMatchObject({ code: "capability_disabled", message: expect.stringContaining("execInPane") });
 });
 
 test("with file reads off, nothing is captured", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-noread-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "workdone-noread-")));
   const calls: string[] = [];
-  const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "herdr-noread-state-")), allowExec: true, execInPane: true }), async (m) => { calls.push(m); return {}; });
+  const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: mkdtempSync(join(tmpdir(), "workdone-noread-state-")), allowExec: true, execInPane: true }), async (m) => { calls.push(m); return {}; });
   const saved = { ...screenCapture };
   screenCapture.platform = "darwin";
   try {

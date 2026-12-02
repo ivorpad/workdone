@@ -1,4 +1,4 @@
-// Ops that act on the machine itself rather than on Herdr: exec and the file tools.
+// Ops that act on the machine itself rather than on Rex: exec and the file tools.
 // Every path is canonicalised (symlinks resolved) and must sit inside an allowed root.
 
 import {
@@ -6,7 +6,7 @@ import {
   readSync, renameSync, statSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { GatewayError, canonical, expandHome, withinRoots, type GatewayConfig } from "./config.ts";
+import { GatewayError, canonical, configPath, expandHome, withinRoots, type GatewayConfig } from "./config.ts";
 import { gatedBy } from "./gated.ts";
 import { optBool, optEnum, optInt, optStr, str, type Op, type Params } from "./params.ts";
 import { childEnv, findBinary, isDirectory, runProcess } from "./process.ts";
@@ -29,8 +29,7 @@ function rawPath(params: Params, key: string): string {
 // The gateway's own files: its config and its state. Out of reach even when an allowed
 // root contains them.
 function privateDirs(cfg: GatewayConfig): string[] {
-  const conf = process.env.HERDR_GATEWAY_CONFIG ?? join(process.env.HOME ?? "/", ".config/herdr-chatgpt/gateway.json");
-  return [cfg.stateDir, dirname(conf)].map((p) => canonical(p));
+  return [cfg.stateDir, dirname(configPath())].map((p) => canonical(p));
 }
 
 function checkRoots(cfg: GatewayConfig, p: string): string {

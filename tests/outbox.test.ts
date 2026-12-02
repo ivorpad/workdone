@@ -9,7 +9,7 @@ import { Gateway } from "../gateway/gateway.ts";
 import { pollWatched } from "../gateway/watcher.ts";
 import { StateStore } from "../gateway/state.ts";
 import { watchPoll } from "../gateway/jobs.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -18,35 +18,35 @@ function setup() {
   const store = new StateStore(state);
   const cfg = loadConfig({ stateDir: state, allowedRoots: [state], autoApprove: false });
   const agent = { pane_id: "w1:p1", name: "worker", agent: "codex", agent_status: "done", cwd: state, foreground_cwd: state, state_change_seq: 2, agent_session: { value: "session1" } };
-  const herdr: HerdrCall = async (method) => method === "agent.list" ? { agents: [agent] } : method === "agent.read" ? { read: { text: "RESULT: finished" } } : {};
+  const rex: RexCall = async (method) => method === "agent.list" ? { agents: [agent] } : method === "agent.read" ? { read: { text: "RESULT: finished" } } : {};
   store.manage(agent.pane_id, { name: "worker", cwd: state, kind: "codex" }, { ...agent, agent_status: "working", state_change_seq: 1 });
   const result = store.requestResult(agent.pane_id, { name: "worker", cwd: state, kind: "codex" }, agent, "L-owner");
-  return { state, store, cfg, herdr, result, agent };
+  return { state, store, cfg, rex, result, agent };
 }
 
 describe("acknowledged gateway outbox", () => {
   test("lost poll response replays finished result with its original ID until acknowledged", async () => {
     const f = setup();
-    const discarded = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const discarded = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     expect(discarded.reports).toHaveLength(1);
     const source = discarded.reports![0]!;
     expect(source.result?.result_id).toBe(f.result.result_id);
     expect(f.store.watched()["w1:p1"]!.result_request).toBeUndefined();
     expect(f.store.watched()["w1:p1"]!.last_result?.result_id).toBe(f.result.result_id);
-    const replay = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const replay = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     expect(replay.reports).toEqual(discarded.reports);
     expect(replay.messages).toEqual([]); // phones remain one-shot, even when source reports replay
-    const acked = await watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: [source.event_id!] });
+    const acked = await watchPoll(f.cfg, f.rex, { delivery: "ack", ack: [source.event_id!] });
     expect(acked.reports).toBeUndefined();
     expect(f.store.outbox()).toEqual([]);
-    await watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: [source.event_id!, "unknown"] });
+    await watchPoll(f.cfg, f.rex, { delivery: "ack", ack: [source.event_id!, "unknown"] });
     expect(f.store.outbox()).toEqual([]);
   });
 
   test("a tell from OpenClaw has no pane behind it and goes to the lease it names", async () => {
     const f = setup();
     f.store.addTold({ pane_id: "openclaw", from: "openclaw", recipient_lease: "L-asker01", event_id: "openclaw:x", text: "Answer to ask x: Meeting at 10", at: new Date().toISOString() });
-    const got = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const got = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     const r = got.reports!.find((x) => x.event_id === "openclaw:x")!;
     expect(r).toMatchObject({ type: "message", pane_id: "openclaw", agent: "openclaw", lease: "L-asker01", excerpt: "Answer to ask x: Meeting at 10" });
     expect(r.message).toContain("openclaw says:");
@@ -55,28 +55,28 @@ describe("acknowledged gateway outbox", () => {
   test("restart before intake preserves tells, result and occurrence identity", async () => {
     const f = setup();
     f.store.addTold({ pane_id: "w1:p1", text: "message", at: new Date().toISOString() });
-    const first = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const first = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     expect(first.reports).toHaveLength(2);
     const restarted = new StateStore(f.state);
     expect(restarted.hasTold()).toBe(false);
     expect(restarted.outbox()).toEqual(first.reports!);
-    expect((await watchPoll(f.cfg, f.herdr, { delivery: "ack" })).reports).toEqual(first.reports);
+    expect((await watchPoll(f.cfg, f.rex, { delivery: "ack" })).reports).toEqual(first.reports);
   });
 
   test("partial intake can acknowledge only its durable subset and duplicate ack is harmless", async () => {
     const f = setup();
     f.store.addTold({ pane_id: "w1:p1", text: "message", at: new Date().toISOString() });
-    const first = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const first = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     const [one, two] = first.reports!;
-    const next = await watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: [one!.event_id!] });
+    const next = await watchPoll(f.cfg, f.rex, { delivery: "ack", ack: [one!.event_id!] });
     expect(next.reports).toEqual([two!]);
-    const again = await watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: [one!.event_id!] });
+    const again = await watchPoll(f.cfg, f.rex, { delivery: "ack", ack: [one!.event_id!] });
     expect(again.reports).toEqual([two!]);
   });
 
   test("concurrent polls commit one source occurrence and return the same stable report", async () => {
     const f = setup();
-    const [a, b] = await Promise.all([watchPoll(f.cfg, f.herdr, { delivery: "ack" }), watchPoll(f.cfg, f.herdr, { delivery: "ack" })]);
+    const [a, b] = await Promise.all([watchPoll(f.cfg, f.rex, { delivery: "ack" }), watchPoll(f.cfg, f.rex, { delivery: "ack" })]);
     expect(a.reports).toHaveLength(1);
     expect(b.reports).toEqual(a.reports);
     expect(a.messages.length + b.messages.length).toBe(1);
@@ -91,7 +91,7 @@ describe("acknowledged gateway outbox", () => {
     await child.exited;
     expect(await new Response(child.stdout).text()).toBe("");
     expect(await new Response(child.stderr).text()).toBe("");
-    const recovered = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const recovered = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     expect(recovered.reports).toHaveLength(1);
     expect(recovered.reports![0]!.result?.result_id).toBe(f.result.result_id);
     expect(recovered.messages).toEqual([]);
@@ -99,20 +99,20 @@ describe("acknowledged gateway outbox", () => {
 
   test("legacy polls stay one-shot and do not drain reliable reports", async () => {
     const f = setup();
-    const reliable = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
-    expect((await watchPoll(f.cfg, f.herdr, {})).reports).toBeUndefined();
+    const reliable = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
+    expect((await watchPoll(f.cfg, f.rex, {})).reports).toBeUndefined();
     expect(f.store.outbox()).toEqual(reliable.reports!);
     const legacy = setup();
-    expect((await watchPoll(legacy.cfg, legacy.herdr, {})).reports).toHaveLength(1);
-    expect((await watchPoll(legacy.cfg, legacy.herdr, {})).reports).toBeUndefined();
+    expect((await watchPoll(legacy.cfg, legacy.rex, {})).reports).toHaveLength(1);
+    expect((await watchPoll(legacy.cfg, legacy.rex, {})).reports).toBeUndefined();
     expect(legacy.store.outbox()).toEqual([]);
   });
 
   test("invalid acknowledgment params refuse to consume any reports", async () => {
     const f = setup();
-    await expect(watchPoll(f.cfg, f.herdr, { ack: ["id"] })).rejects.toMatchObject({ code: "invalid_params" });
+    await expect(watchPoll(f.cfg, f.rex, { ack: ["id"] })).rejects.toMatchObject({ code: "invalid_params" });
     expect(f.store.watched()["w1:p1"]!.result_request).toBeDefined();
-    await expect(watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: [123] })).rejects.toMatchObject({ code: "invalid_params" });
+    await expect(watchPoll(f.cfg, f.rex, { delivery: "ack", ack: [123] })).rejects.toMatchObject({ code: "invalid_params" });
   });
 });
 
@@ -131,7 +131,7 @@ test("watcher attributes turn metadata and substantive progress to the current b
     c.objectives.demo!.tasks.current!.version = 7;
     c.objectives.demo!.tasks.current!.progress = 3;
   });
-  await pollWatched(f.cfg, f.herdr, Date.now(), true);
+  await pollWatched(f.cfg, f.rex, Date.now(), true);
   expect(f.store.supervision()["w1:p1"]!.turns[0]).toMatchObject({ task_version: 7, task_progress: 3,
     task_identity: { objective: "demo", id: "current", binding: "new-binding" } });
 });
@@ -152,7 +152,7 @@ test("same-session task reuse records distinct objective and binding identities 
       f.agent.state_change_seq = 4;
       f.store.manage(run.pane_id, { name: "worker", cwd: f.state, kind: "codex" }, { ...f.agent, agent_status: "working", state_change_seq: 3 });
     }
-    await pollWatched(f.cfg, f.herdr, Date.now(), true);
+    await pollWatched(f.cfg, f.rex, Date.now(), true);
     f.store.acknowledgeReports(f.store.outbox().map(r => r.event_id!));
   }
   const turns = f.store.supervision()[run.pane_id]!.turns;
@@ -172,7 +172,7 @@ test("a mismatched agent session records no task progress or task identity", asy
     planTasks(c, "demo", [{ id: "task", title: "Previous session" }], undefined, at);
     bindTask(c, "demo", "task", { pane_id: "w1:p1", session: "session0", name: "worker" }, `wdt_${"a".repeat(24)}`, "old-session", at);
   });
-  await pollWatched(f.cfg, f.herdr, Date.now(), true);
+  await pollWatched(f.cfg, f.rex, Date.now(), true);
   const turn = f.store.supervision()["w1:p1"]!.turns[0]!;
   expect(turn.task_version).toBeUndefined();
   expect(turn.task_progress).toBeUndefined();
@@ -196,7 +196,7 @@ test("alpha resource release durably delivers beta's unbound transition through 
     const { change, coord } = f.store.updateCoord(c => ({ change: reportTask(c, "alpha", "same", { release: ["slot"] }, at), coord: c }));
     notifyTransitions(f.store, coord, [change]);
   });
-  const source = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+  const source = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
   expect(source.reports).toHaveLength(1);
   expect(source.reports![0]).toMatchObject({ objective: "beta", recipient_lease: "L-beta", pane_id: null, transition: { task: "same", kind: "ready" } });
   expect(f.store.coord().objectives.beta!.tasks.same!.status).toBe("queued");
@@ -217,16 +217,16 @@ test("alpha resource release durably delivers beta's unbound transition through 
     expect(delivered[0]!.headers["X-MCP-Subscription-Id"]).toBe(beta.id);
     expect(delivered[0]!.headers["X-MCP-Subscription-Id"]).not.toBe(alpha.id);
     expect(delivered[0]!.event.data).toEqual({ machine: "test", objective: "beta", task: "same", seq: expect.any(Number), kind: "ready" });
-    const replay = await watchPoll(f.cfg, f.herdr, { delivery: "ack" });
+    const replay = await watchPoll(f.cfg, f.rex, { delivery: "ack" });
     expect(await service.addReports("test", replay.reports!)).toBe(0);
-    await watchPoll(f.cfg, f.herdr, { delivery: "ack", ack: source.reports!.map(r => r.event_id!) });
+    await watchPoll(f.cfg, f.rex, { delivery: "ack", ack: source.reports!.map(r => r.event_id!) });
     expect(f.store.outbox()).toEqual([]);
   } finally { await service.close(); }
 });
 
 test("gateway watch_poll negotiates reliable mode and applies explicit acknowledgments", async () => {
   const f = setup();
-  const g = new Gateway(f.cfg, f.herdr);
+  const g = new Gateway(f.cfg, f.rex);
   const first: any = await g.handle("watch_poll", { delivery: "ack" });
   expect(first.delivery).toBe("ack");
   expect(first.reports).toHaveLength(1);
@@ -236,10 +236,10 @@ test("gateway watch_poll negotiates reliable mode and applies explicit acknowled
   expect(f.store.outbox()).toEqual([]);
 });
 
-test("unbound objective source reports are available even when Herdr is unavailable", async () => {
+test("unbound objective source reports are available even when Rex is unavailable", async () => {
   const f = setup(); f.store.unwatch("w1:p1");
   f.store.addTold({ pane_id: null, objective: "beta", recipient_lease: "L-beta", event_id: "coord:beta:99", transition: { task: "same", seq: 99, kind: "ready" }, text: "canonical hint", at: new Date().toISOString() });
-  const got = await watchPoll(f.cfg, async () => { throw new Error("Herdr offline"); }, { delivery: "ack" });
+  const got = await watchPoll(f.cfg, async () => { throw new Error("Rex offline"); }, { delivery: "ack" });
   expect(got.reports).toHaveLength(1);
   expect(got.reports![0]).toMatchObject({ event_id: "coord:beta:99", objective: "beta", pane_id: null, recipient_lease: "L-beta" });
 });

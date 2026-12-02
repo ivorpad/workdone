@@ -25,7 +25,7 @@ For manual approvals in this thread, claim the agent and subscribe to `agent.ask
 
 `set_agent_approval` establishes the watch if needed. Registering subscriptions first also covers a menu already on screen; use `get_agent` to reconcile its current state. An automatic policy can approve that current menu immediately and returns those choices in `auto_approved`. In ChatGPT, a request such as “Ask me before granting the relay agent on mac any permission, and show its completion here” supplies the policy and notification task. [The Events runbook](mcp-events.md) covers the authenticated connection. Use `watch_here` for the notification task while Events is unavailable.
 
-The default policy lifetime is 24 hours; `ttl_seconds` accepts 60 through 86400 and is capped by the current lease expiry. `get_agent.watch.approval_policy` shows the effective override, or null. Policies are stored durably with the lease and bound to the agent kind, session and watch generation. Release, takeover, expiry, a detected session change or stopping its watch removes that override's authority. The machine default then applies. `all_permissions` requires a stable Herdr agent session ID and returns `session_required` without one. Older Herdr versions without session identity cannot detect a silent restart into the same agent kind for `ask` or `permissions`; renew the policy deliberately when restarting.
+The default policy lifetime is 24 hours; `ttl_seconds` accepts 60 through 86400 and is capped by the current lease expiry. `get_agent.watch.approval_policy` shows the effective override, or null. Policies are stored durably with the lease and bound to the agent kind, session and watch generation. Release, takeover, expiry, a detected session change or stopping its watch removes that override's authority. The machine default then applies. `all_permissions` requires a stable agent session ID (from the WorkDone hook, or Claude Code's own session file) and returns `session_required` without one. Without a session ID, a silent restart into the same agent kind cannot be detected for `ask` or `permissions`; renew the policy deliberately when restarting.
 
 A manual permission menu arrives as `agent.asks` with `data.choices`, including its text, numbered options, classification and `dialog_id`. An oversized or incomplete menu has `choices_truncated: true` instead. Read `get_agent` before presenting it and again after the owner's decision. If the ID differs from the menu they approved, show the replacement for a new decision. Otherwise send that `choices.dialog_id` as `answer_agent.expected_dialog_id` with the chosen option. `stale_dialog` means it changed before the keys were pressed: reread and decide on the current menu, rather than replaying an old choice. If the menu has gone, nothing is pressed.
 
@@ -63,7 +63,7 @@ ChatGPT claims the agent (`claim_agents`), watches it (`watch_agent`) and calls 
 
 What does not cross: turns the owner starts at the agent's terminal, status updates, and ordinary finished turns. `questions: true` on `watch_here` adds questions an agent asks in a turn the chat didn't start; `finished: true` adds every finished turn.
 
-To test it in a new agent session in a linked pane, tell the agent: "run `scripts/tell.sh "Test from <name>: reply 'got it' with prompt_agent"` and wait for the answer". A new session in the same pane keeps `$HERDR_PANE_ID`, so the lease still holds.
+To test it in a new agent session in a linked pane, tell the agent: "run `scripts/tell.sh "Test from <name>: reply 'got it' with prompt_agent"` and wait for the answer". A new session in the same pane keeps `$REX_BLOCK`, so the lease still holds.
 
 **Approve an irreversible step.** When `exec`, `answer_agent`, `send_pane_input` or `run_command_in_pane` hits the gated list (push, commit, merge, rebase, reset --hard, branch delete, clean, GitHub writes, rm -rf, deploys), WorkDone holds the call and ChatGPT shows an Approve / Decline card. A recognized agent permission already covered by its explicit `all_permissions` policy can proceed; direct MCP commands retain their gate. See "Approve card" below.
 
@@ -132,7 +132,7 @@ The model list generator (`scripts/agent-models.ts`, `FULL_ACCESS`) adds `--dang
 
 WorkDone's policy only handles menus that the harness actually shows. Setting `ask` cannot restore permissions bypassed by a launch flag or create Pi permission checks where no extension provides them. To receive manual permission notifications, start the agent in a harness mode that asks, then set `ask` before its task. Removing bypass flags changes launch configuration and is a separate operator choice. What must always stay the owner's call also needs enforcement outside the agent, for example GitHub branch protection on `main`.
 
-Before this, the slowness with Codex agents was measured, not guessed: with approvals on, one Codex agent showed 19 permission menus in 25 minutes and WorkDone answered each about 2.5 s after it appeared (Herdr's `blocked` event to the audit's `auto_approve`).
+Before this, the slowness with Codex agents was measured, not guessed: with approvals on, one Codex agent showed 19 permission menus in 25 minutes and WorkDone answered each about 2.5 s after it appeared (the `blocked` event to the audit's `auto_approve`).
 
 ## What ChatGPT does and doesn't do (seen 2026-09-30)
 

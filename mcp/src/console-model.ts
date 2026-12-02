@@ -58,7 +58,7 @@ export interface ConsoleEvent {
   id: number;
   at: string;
   machine: string | null;
-  // agent: what Herdr's watcher reported. chatgpt: a call made under a ChatGPT thread's
+  // agent: what the gateway's watcher reported. chatgpt: a call made under a ChatGPT thread's
   // lease. console: the owner here (its calls are published as they happen). gateway: a
   // call without a lease, or an automatic answer.
   source: "agent" | "chatgpt" | "console" | "gateway";

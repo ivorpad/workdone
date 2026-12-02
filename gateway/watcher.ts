@@ -18,13 +18,10 @@ import { asksOwner, dialogExcerpt, replyExcerpt, screenReply } from "./attention
 import { activityDigest, checkpoint } from "./checkpoint.ts";
 import { currentTaskBinding, runEnded } from "./coord.ts";
 import { notifyTransitions } from "./coord-ops.ts";
-import { GatewayError, loadConfig, paneInScope, type GatewayConfig, type HerdrCall } from "./config.ts";
-import { subscriberOf, type Subscription } from "./herdr-events.ts";
-import { gatewayHerdr } from "./both-herdrs.ts";
-import { isHcId } from "./hc-records.ts";
+import { GatewayError, configPath, loadConfig, paneInScope, type GatewayConfig, type RexCall } from "./config.ts";
+import { gatewayRex, subscriberOf, type Subscription } from "./rex.ts";
 import { MESSAGE_CHARS, tryKeep } from "./messages.ts";
 import { hookFinal } from "./hooks.ts";
-import { showWatched } from "./sidebar.ts";
 import { childEnv, childProcesses, runProcess } from "./process.ts";
 import { StateStore, seenState, type Watched } from "./state.ts";
 import { agentReply } from "./transcript.ts";
@@ -94,7 +91,7 @@ export interface Note {
   text?: string | null;
   // The transcript answer was longer than MESSAGE_CHARS: text is its end.
   cut?: boolean;
-  // gone because Herdr still runs the agent, but outside the allowed roots.
+  // gone because Rex still runs the agent, but outside the allowed roots.
   left?: boolean;
   // A finished turn that ended on an API or transport error, not an answer. Recorded on
   // the pane's open work only; reports and results don't carry it.
@@ -163,7 +160,7 @@ export interface Report {
   result?: TurnResult;
 }
 
-// An inbox entry's identity for a result, from what the watcher already holds (it runs inside the state lock, with no Herdr call).
+// An inbox entry's identity for a result, from what the watcher already holds (it runs inside the state lock, with no Rex call).
 function inboxContext2(store: StateStore, paneId: string, agent: any, w: Watched, leases: Record<string, { panes: string[]; used: string }>, now: number) {
   const session = seenState(agent).session ?? w.session ?? null;
   const bound = currentTaskBinding(store.coord(), paneId, session ?? undefined);
@@ -179,16 +176,16 @@ function leaseOf(leases: Record<string, { panes: string[]; used: string }>, pane
   return null;
 }
 
-// A watched agent Herdr stopped seeing may still be alive. A job that is stopped and
+// A watched agent Rex stopped seeing may still be alive. A job that is stopped and
 // then continued from outside (SIGSTOP and SIGCONT from a memory guard, or ctrl+z then
-// bg) runs on in the background while its shell holds the terminal, and Herdr only
+// bg) runs on in the background while its shell holds the terminal, and Rex only
 // looks at the foreground. So look among the pane shell's own children.
 const AGENT_PROCESS: Record<string, RegExp> = { cursor: /cursor-agent/, claude: /\bclaude\b/, codex: /\bcodex\b/ };
 
-export async function backgroundAgent(cfg: GatewayConfig, herdr: HerdrCall, paneId: string, kind: string): Promise<{ pid: number; stopped: boolean } | null> {
-  const pane = (await herdr("pane.get", { pane_id: paneId }))?.pane;
+export async function backgroundAgent(cfg: GatewayConfig, rex: RexCall, paneId: string, kind: string): Promise<{ pid: number; stopped: boolean } | null> {
+  const pane = (await rex("pane.get", { pane_id: paneId }))?.pane;
   if (!pane || !paneInScope(pane, cfg.allowedRoots)) return null;
-  const info = (await herdr("pane.process_info", { pane_id: paneId }))?.process_info;
+  const info = (await rex("pane.process_info", { pane_id: paneId }))?.process_info;
   if (typeof info?.shell_pid !== "number") return null;
   const re = AGENT_PROCESS[kind] ?? new RegExp(`\\b${kind.replace(/[^a-z0-9_-]/gi, "")}\\b`);
   const jobs = (await childProcesses(cfg, info.shell_pid)).filter((j) => re.test(j.args));
@@ -225,23 +222,23 @@ export function message(w: Watched, agent: any, paneId: string, note: Note): str
     question: `${who} asks${where}`,
     blocked: `${who}${where} is waiting for an answer`,
     gone: note.left ? `${who}${where} ${LEFT}` : `${who}${where} is gone (pane closed or agent exited)`,
-    background: `${who}${where} is running in the background of its pane (pid ${note.pid}), out of Herdr's sight and unable to take input; fg in that shell brings it back`,
+    background: `${who}${where} is running in the background of its pane (pid ${note.pid}), out of Rex's sight and unable to take input; fg in that shell brings it back`,
     stopped: `${who}${where} is stopped in the background of its pane (pid ${note.pid}); fg in that shell resumes it`,
   }[note.type];
   return clip((note.excerpt ? `${head}: ${note.excerpt}` : head).replace(/\s+/g, " "), 450);
 }
 
-const read = (herdr: HerdrCall, paneId: string, source: string) =>
-  herdr("agent.read", { target: paneId, source, lines: 60, format: "text", strip_ansi: true }).then(textOf);
+const read = (rex: RexCall, paneId: string, source: string) =>
+  rex("agent.read", { target: paneId, source, lines: 60, format: "text", strip_ansi: true }).then(textOf);
 
 // The answer that ended the turn. A transcript can close the turn a couple of seconds
-// after Herdr shows the agent idle, so give it that long. Without a transcript, the
+// after Rex shows the agent idle, so give it that long. Without a transcript, the
 // bottom of the screen. ended: a Cursor turn that ended other than success.
-async function finalText(cfg: GatewayConfig, herdr: HerdrCall, agent: any, hookText?: string | null): Promise<{ text: string | null; ended: boolean; cut?: boolean }> {
+async function finalText(cfg: GatewayConfig, rex: RexCall, agent: any, hookText?: string | null): Promise<{ text: string | null; ended: boolean; cut?: boolean }> {
   // The agent's Stop hook handed over the exact answer: no transcript lag, no wrong turn.
   if (hookText) return { text: hookText, ended: false };
   for (let attempt = 0; ; attempt++) {
-    const reply = await agentReply(cfg, agent, { herdr, maxChars: MESSAGE_CHARS });
+    const reply = await agentReply(cfg, agent, { rex, maxChars: MESSAGE_CHARS });
     if (!reply) break;
     const p = reply.in_progress;
     if (!p) return { text: reply.ended ? `[${reply.ended}] ${reply.text}` : reply.text, ended: !!reply.ended, ...(reply.truncated ? { cut: true } : {}) };
@@ -249,15 +246,15 @@ async function finalText(cfg: GatewayConfig, herdr: HerdrCall, agent: any, hookT
     if (attempt >= 5) return { text: p.latest_text, ended: false };
     await Bun.sleep(500);
   }
-  return { text: screenReply(await read(herdr, agent.pane_id, "visible")) || null, ended: false };
+  return { text: screenReply(await read(rex, agent.pane_id, "visible")) || null, ended: false };
 }
 
 // An excerpt is a bonus: when it cannot be read, the event is still reported.
-export async function describe(cfg: GatewayConfig, herdr: HerdrCall, event: WatchEvent, agent: any, hookText?: string | null): Promise<Note> {
+export async function describe(cfg: GatewayConfig, rex: RexCall, event: WatchEvent, agent: any, hookText?: string | null): Promise<Note> {
   try {
     if (event === "gone" || event === "background") return { type: "gone", excerpt: null };
-    if (event === "blocked") return { type: "blocked", excerpt: dialogExcerpt(await read(herdr, agent.pane_id, "detection")) || null };
-    const { text, ended, cut } = await finalText(cfg, herdr, agent, hookText);
+    if (event === "blocked") return { type: "blocked", excerpt: dialogExcerpt(await read(rex, agent.pane_id, "detection")) || null };
+    const { text, ended, cut } = await finalText(cfg, rex, agent, hookText);
     const failed = ended || apiError(text) ? { failed: true } : {};
     if (!text?.trim()) return { type: "finished", excerpt: null, ...failed };
     const asks = asksOwner(text);
@@ -269,7 +266,7 @@ export async function describe(cfg: GatewayConfig, herdr: HerdrCall, event: Watc
 
 // One pass over the watch list: returns the messages to send and how many agents are
 // still watched, and records drops, state changes and the last event of each agent.
-export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: number, reliable = false): Promise<Found> {
+export async function pollWatched(cfg: GatewayConfig, rex: RexCall, now: number, reliable = false): Promise<Found> {
   const store = new StateStore(cfg.stateDir);
   const initial = store.transaction(() => ({ watched: store.watched(), queued: reliable ? store.outbox() : [], told: store.told(), hooks: store.hooks() }));
   const watched = initial.watched;
@@ -277,28 +274,24 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
   // A tell is collected even with nothing watched: a chat subscribed to agent.message
   // may be listening without holding a watch.
   if (Object.keys(watched).length === 0 && !initial.told.length) return { messages: [], remaining: 0, reports: [] };
-  // Objective-only transitions need no worker or live Herdr session.
+  // Objective-only transitions need no worker or live Rex session.
   const needsAgents = Object.keys(watched).length > 0 || initial.told.some(t => !t.objective && !t.from);
-  const listing = needsAgents ? await herdr("agent.list", {}) : null;
+  const listing = needsAgents ? await rex("agent.list", {}) : null;
   const agents: any[] = listing?.agents ?? [];
-  // A Herdr that did not answer this pass (herdr-core.ts lists Ghostty's herdr and the native
-  // app's core): its agents are unseen, not gone, so nothing is decided about them.
-  const unseen = new Set<string>(Array.isArray(listing?.unavailable) ? listing.unavailable : []);
   // An agent that moved outside the allowed roots is gone, as it is for every other op.
   const byPane = new Map(agents.filter((a) => paneInScope(a, cfg.allowedRoots)).map((a) => [a.pane_id, a]));
-  // The kind of every agent Herdr lists, in scope or not, so one that moved out can be
+  // The kind of every agent Rex lists, in scope or not, so one that moved out can be
   // told apart from one that exited. Nothing else of an out-of-scope agent is kept.
   const listed = new Map(agents.map((a) => [a.pane_id, a.agent]));
   const decided: Array<{ paneId: string; w: Watched; agent: any; d: Decision; menu: Dialog | null; approved: Approval[]; bg: { pid: number; stopped: boolean } | null; left: boolean }> = [];
   for (const [paneId, w] of Object.entries(watched)) {
-    if (unseen.has(isHcId(paneId) ? "hc" : "herdr")) continue;
     let agent = byPane.get(paneId);
     const left = !agent && listed.has(paneId) && (!w.kind || listed.get(paneId) === w.kind);
     const workingBeforeApproval = agent?.agent_status === "working";
-    const bg = !agent && !left && w.kind ? await backgroundAgent(cfg, herdr, paneId, w.kind).catch(() => null) : null;
+    const bg = !agent && !left && w.kind ? await backgroundAgent(cfg, rex, paneId, w.kind).catch(() => null) : null;
     // Permission UIs sometimes read idle or working. Inspect the current screen,
     // rather than relying on a status edge to notice an unanswered menu.
-    let menu = agent ? parseDialog(await menuScreen(herdr, paneId).catch(() => "")) : null;
+    let menu = agent ? parseDialog(await menuScreen(rex, paneId).catch(() => "")) : null;
     let d = bg ? decideBackground(w, bg, now) : decide(w, menu ? { ...agent, agent_status: "blocked" } : agent, now);
     const menuId = menu ? dialogView(menu).dialog_id : undefined;
     if (menu && !d.drop) {
@@ -308,13 +301,13 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
     } else if (w.dialog_id && !d.drop) d.set = { ...d.set, dialog_id: undefined };
     let approved: Approval[] = [];
     if (agent && !d.drop && (menu || agent.agent_status === "blocked")) {
-      const got = await approveMenus(cfg, herdr, paneId, "watch_poll", { waitMs: 0 }).catch(() => ({ approved: [] as Approval[], busy: false }));
+      const got = await approveMenus(cfg, rex, paneId, "watch_poll", { waitMs: 0 }).catch(() => ({ approved: [] as Approval[], busy: false }));
       approved = got.approved;
       // Keep the edge pending while another process owns the answer lock.
       if (got.busy) { decided.push({ paneId, w, agent, bg, d: {}, menu: null, approved, left }); continue; }
       if (approved.length) {
-        agent = (await herdr("agent.get", { target: paneId }).catch(() => null))?.agent ?? agent;
-        menu = parseDialog(await menuScreen(herdr, paneId).catch(() => ""));
+        agent = (await rex("agent.get", { target: paneId }).catch(() => null))?.agent ?? agent;
+        menu = parseDialog(await menuScreen(rex, paneId).catch(() => ""));
         const busy = w.managed && (w.busy || workingBeforeApproval || agent?.agent_status === "working") ? { busy: true } : {};
         if (menu) d = { event: "blocked", set: { last_status: "blocked", dialog_id: dialogView(menu).dialog_id, ...busy } };
         else d = { set: { ...seenState(agent), dialog_id: undefined, ...busy } };
@@ -329,13 +322,12 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
     // A turn owed to a WorkDone caller whose answer the agent's Stop hook kept (hooks.ts).
     const owed = !!(w.reply_to || w.result_request);
     const hookText = owed && d.event === "finished" ? hookFinal(cfg.stateDir, initial.hooks[paneId], seenState(agent).session, Date.parse(w.prompted_at ?? w.since)) : null;
-    const note: Note | null = !d.event ? null : left && d.event === "gone" ? { type: "gone", excerpt: null, left: true } : bg ? { type: bg.stopped ? "stopped" : "background", excerpt: null, pid: bg.pid } : menu ? { type: "blocked", excerpt: dialogExcerpt(menu.text) || null } : await describe(cfg, herdr, d.event, agent, hookText);
+    const note: Note | null = !d.event ? null : left && d.event === "gone" ? { type: "gone", excerpt: null, left: true } : bg ? { type: bg.stopped ? "stopped" : "background", excerpt: null, pid: bg.pid } : menu ? { type: "blocked", excerpt: dialogExcerpt(menu.text) || null } : await describe(cfg, rex, d.event, agent, hookText);
     const ended = note?.type === "finished" || note?.type === "question";
     const resolves = !!w.result_request && (note?.type === "finished" || note?.type === "gone");
     const cp = (ended && w.managed) || resolves ? await checkpoint(cfg, agent?.foreground_cwd ?? agent?.cwd ?? w.cwd).catch(() => null) : null;
     return { ...entry, note, ended, resolves, cp };
   }));
-  const hidden: string[] = [];
   const found = store.transaction(() => {
     const messages: string[] = [];
     const reports: Report[] = [];
@@ -349,7 +341,6 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
         if (d.drop) {
           delete fresh[paneId];
           if (d.event === "gone") dropped.push(paneId);
-          if (cur.managed) hidden.push(paneId);
         } else if (d.set || d.event || approved.length) fresh[paneId] = { ...cur, ...d.set, rev: randomUUID() };
         if (approved.length && fresh[paneId]) fresh[paneId]!.last_event = { type: "approved", at: new Date(now).toISOString(), excerpt: approvedExcerpt(approved) };
         if (!note) continue;
@@ -425,7 +416,6 @@ export async function pollWatched(cfg: GatewayConfig, herdr: HerdrCall, now: num
     }
     return { messages, remaining, reports };
   });
-  for (const paneId of hidden) showWatched(herdr, paneId, false);
   return found;
 }
 
@@ -443,11 +433,9 @@ export function withReports(found: { messages: string[]; remaining: number }, re
 // While waiting, how often browser runs (files, no events) and the watch list are looked at.
 const WAIT_TICK_MS = 2000;
 
-// Herdr events that can change what a pass reports. Status changes are subscribed per
-// pane; exits, closes and agents appearing or leaving are server-wide, so they are
-// filtered by pane when they arrive. Seen from Herdr 0.9.1:
-//   {"event":"pane.agent_status_changed","data":{"agent":"claude","agent_status":"done","pane_id":"w8Z:p1","workspace_id":"w8Z"}}
-//   {"event":"pane_agent_detected","data":{"agent":"cursor","pane_id":"w95:p1","type":"pane_agent_detected","workspace_id":"w95"}}
+// Rex events that can change what a pass reports (rex-events.ts translates them). Status
+// changes are asked for per pane; exits, closes and new foreground programs come for
+// every block, so they are filtered by pane when they arrive.
 export function watchSubscriptions(paneIds: string[]): Array<Record<string, unknown>> {
   return [
     ...paneIds.map((pane_id) => ({ type: "pane.agent_status_changed", pane_id })),
@@ -457,15 +445,15 @@ export function watchSubscriptions(paneIds: string[]): Array<Record<string, unkn
   ];
 }
 
-// watch_poll with wait_ms: a pass, and while passes find nothing, wait for Herdr to
+// watch_poll with wait_ms: a pass, and while passes find nothing, wait for Rex to
 // report a change on a watched pane and pass again, until waitMs is up. The
 // subscription is open before the first pass, so a change during a pass wakes the
 // wait; one between two calls is caught by state_change_seq, as without waiting.
-// Without a subscription (nothing watched, a Herdr without events) it is one pass and
+// Without a subscription (nothing watched, a Rex without events) it is one pass and
 // the caller keeps to its interval, unless `tells` asks it to wait for a tell anyway:
 // the MCP server does that while a chat is subscribed to agent.message.
-export async function pollWaiting(cfg: GatewayConfig, herdr: HerdrCall, waitMs: number, agents: () => Promise<Found>, jobs: () => Found, tells = false): Promise<Found> {
-  const subscribe = subscriberOf(herdr);
+export async function pollWaiting(cfg: GatewayConfig, rex: RexCall, waitMs: number, agents: () => Promise<Found>, jobs: () => Found, tells = false): Promise<Found> {
+  const subscribe = subscriberOf(rex);
   const deadline = Date.now() + waitMs;
   const watchedIds = () => Object.keys(new StateStore(cfg.stateDir).watched()).sort().join("\n");
   let sub: Subscription | null = null;
@@ -493,7 +481,7 @@ export async function pollWaiting(cfg: GatewayConfig, herdr: HerdrCall, waitMs: 
           if (sub) event = await sub.next(Math.min(WAIT_TICK_MS, left));
           else await Bun.sleep(Math.min(WAIT_TICK_MS, left));
         } catch {
-          // Herdr went away: one last pass says what is known.
+          // Rex went away: one last pass says what is known.
           sub = null;
           break;
         }
@@ -525,8 +513,7 @@ export async function sendNotification(cfg: GatewayConfig, message: string): Pro
 }
 
 function loadGatewayConfig(): GatewayConfig {
-  const path = process.env.HERDR_GATEWAY_CONFIG ?? resolve(process.env.HOME ?? "/", ".config/herdr-chatgpt/gateway.json");
-  return loadConfig(JSON.parse(readFileSync(path, "utf8")));
+  return loadConfig(JSON.parse(readFileSync(configPath(), "utf8")));
 }
 
 if (import.meta.main) {
@@ -535,7 +522,7 @@ if (import.meta.main) {
   for (;;) {
     try {
       const cfg = loadGatewayConfig();
-      const { messages } = await pollWatched(cfg, gatewayHerdr(cfg), Date.now());
+      const { messages } = await pollWatched(cfg, gatewayRex(cfg), Date.now());
       for (const m of messages) {
         await sendNotification(cfg, m).then(
           () => log("notified", { message: m }),

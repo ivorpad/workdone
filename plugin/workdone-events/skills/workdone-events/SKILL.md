@@ -1,6 +1,6 @@
 ---
 name: workdone-events
-description: Subscribe this chat to WorkDone agent events (agent.finished, agent.asks, agent.message) so it is woken when a Herdr agent finishes a turn, asks a question or sends the chat a message. Use when the user asks to be notified, to watch an agent in the background, or to react when an agent finishes.
+description: Subscribe this chat to WorkDone agent events (agent.finished, agent.asks, agent.message) so it is woken when a WorkDone agent finishes a turn, asks a question or sends the chat a message. Use when the user asks to be notified, to watch an agent in the background, or to react when an agent finishes.
 ---
 
 # WorkDone Events

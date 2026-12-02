@@ -1,11 +1,11 @@
 // The agent's input box read with its escapes: a suggestion Claude Code drew dim is
 // ghost text, not a draft the owner typed. The byte shapes are from the 2026-10-15
-// lab (herdr-tui-control.md section 3): ESC[0m ESC[2m try curl … ESC[0m.
+// lab (rex-tui-control.md section 3): ESC[0m ESC[2m try curl … ESC[0m.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { inputLine } from "../gateway/dialog.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
@@ -51,10 +51,10 @@ describe("read_agent and get_agent carry input_line from a raw read", () => {
   const raw = screen(`❯ ${ESC}[2mcommit it${ESC}[0m`);
   const plain = raw.replace(/\x1b\[[\d;]*m/g, "");
   function setup() {
-    const state = mkdtempSync(join(tmpdir(), "herdr-il-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-il-"));
     const agent = { pane_id: "w1:p1", name: "worker", agent: "claude", agent_status: "idle", cwd: "/srv/allowed/app", foreground_cwd: "/srv/allowed/app" };
     const reads: any[] = [];
-    const herdr: HerdrCall = async (method, params: any) => {
+    const rex: RexCall = async (method, params: any) => {
       if (method === "agent.list") return { agents: [agent] };
       if (method === "agent.get") return { agent };
       if (method === "agent.read") {
@@ -64,9 +64,9 @@ describe("read_agent and get_agent carry input_line from a raw read", () => {
       return {};
     };
     const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, transcriptRoots: [state], cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state] });
-    return { gw: new Gateway(cfg, herdr), reads };
+    return { gw: new Gateway(cfg, rex), reads };
   }
-  test("read_agent strip_ansi: false asks Herdr for ansi and classifies the box", async () => {
+  test("read_agent strip_ansi: false asks Rex for ansi and classifies the box", async () => {
     const { gw, reads } = setup();
     const res: any = await gw.handle("read_agent", { target: "w1:p1", source: "visible", strip_ansi: false });
     expect(res.text).toBe(raw);
@@ -75,13 +75,11 @@ describe("read_agent and get_agent carry input_line from a raw read", () => {
     // Attention still works on the stripped text.
     expect(res.agent.attention).toBeNull();
   });
-  test("a text read has no input_line, and detection is plain whatever the format", async () => {
+  test("a text read has no input_line", async () => {
     const { gw } = setup();
     const res: any = await gw.handle("read_agent", { target: "w1:p1", source: "visible" });
     expect(res.text).toBe(plain);
     expect("input_line" in res).toBe(false);
-    const det: any = await gw.handle("read_agent", { target: "w1:p1", source: "detection", strip_ansi: false });
-    expect(det.input_line).toBeNull();
   });
   test("get_agent reads the box only when asked", async () => {
     const { gw, reads } = setup();

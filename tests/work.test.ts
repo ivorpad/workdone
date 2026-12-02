@@ -1,12 +1,12 @@
 // Work records: what a ChatGPT chat started through WorkDone stays owed until settle_work
 // or a coordination merge records an outcome. Turns, errors, exits and lost notifications
-// change its state, never whether it is open. Herdr is faked; state is a temporary directory.
+// change its state, never whether it is open. Rex is faked; state is a temporary directory.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { GatewayError, loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { NEXT, owedDigest } from "../gateway/owed.ts";
 import { StateStore } from "../gateway/state.ts";
@@ -34,13 +34,13 @@ function setup() {
   let screen = "";
   let n = 0;
   const find = (target: string) => Object.values(panes).find((p) => p.agent && (p.pane_id === target || p.name === target));
-  // Every status change moves Herdr's state_change_seq, as it does for real.
+  // Every status change moves Rex's state_change_seq, as it does for real.
   const set = (paneId: string, status: string) => {
     const p = panes[paneId];
     p.agent_status = status;
     p.state_change_seq = (p.state_change_seq ?? 0) + 1;
   };
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     calls.push(method);
     if (fail[method]) throw new GatewayError(fail[method]!, `${method} failed`);
     switch (method) {
@@ -78,7 +78,7 @@ function setup() {
     allowedRoots: ["/srv/allowed"], repos: { app: { path: APP } }, stateDir: state, leases: true,
     transcriptRoots: [state], cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["claude", "codex", "cursor"],
   });
-  const g = new Gateway(cfg, herdr);
+  const g = new Gateway(cfg, rex);
   const claim = async (label: string, targets: string[] = []) => ((await g.request("claim_agents", { label, targets })) as any).lease as string;
   const work = () => Object.values(new StateStore(state).work());
   const owed = async (params: Record<string, unknown> = {}) => (await g.request("owed_work", params)) as any;
@@ -89,7 +89,7 @@ function setup() {
     screen = answer;
     return await poll();
   };
-  return { g, cfg, herdr, state, panes, fail, calls, claim, work, owed, poll, set, finish, setScreen: (s: string) => void (screen = s) };
+  return { g, cfg, rex, state, panes, fail, calls, claim, work, owed, poll, set, finish, setScreen: (s: string) => void (screen = s) };
 }
 
 describe("work is opened by what a chat starts", () => {
@@ -179,9 +179,9 @@ describe("work is opened by what a chat starts", () => {
 
   test("a first prompt that fails after the agent started keeps the spawn: its lease, its pane and its work", async () => {
     const t = setup();
-    t.fail["agent.prompt"] = "herdr_unavailable";
+    t.fail["agent.prompt"] = "rex_unavailable";
     const res: any = await t.g.request("spawn_agent", { kind: "claude", name: "tester", repo: "app", prompt: "Fix the flaky test" });
-    expect(res.prompt_error).toMatchObject({ code: "herdr_unavailable" });
+    expect(res.prompt_error).toMatchObject({ code: "rex_unavailable" });
     // Delivery is in doubt: the note says to look, not to send again.
     expect(res.note).toContain("unknown");
     expect(t.g.state.leases()[res.lease]?.panes).toEqual([res.pane.pane_id]);
@@ -194,7 +194,7 @@ describe("work is opened by what a chat starts", () => {
 });
 
 describe("settle_work", () => {
-  test("accepted closes it, answers the agent's inbox, closes nothing in Herdr, and the item leaves owed_work", async () => {
+  test("accepted closes it, answers the agent's inbox, closes nothing in Rex, and the item leaves owed_work", async () => {
     const t = setup();
     const lease = await t.claim("reviewing", ["worker-b"]);
     const { work_id }: any = await t.g.request("prompt_agent", { target: "worker-b", text: "Review the PR", lease });
@@ -319,7 +319,7 @@ describe("turns change the work's state, never whether it is open", () => {
     expect(apiError("[error: stream closed] API Error (Request timed out.)")).toBe(true);
     expect(apiError("The API Error handling is done.")).toBe(false);
     t.setScreen("[interrupted] half way");
-    expect((await describeTurn(t.cfg, t.herdr, "finished", t.panes["w1:p1"])).failed).toBeUndefined();
+    expect((await describeTurn(t.cfg, t.rex, "finished", t.panes["w1:p1"])).failed).toBeUndefined();
     const id = "5bada10f-7201-4b25-8616-ec95d6a71501";
     const dir = join(t.state, "srv-allowed-relay", "agent-transcripts", id);
     mkdirSync(dir, { recursive: true });
@@ -330,7 +330,7 @@ describe("turns change the work's state, never whether it is open", () => {
     ];
     writeFileSync(join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n"));
     const cursor = { pane_id: "w3:p1", agent: "cursor", agent_status: "idle", cwd: "/srv/allowed/relay", agent_session: { kind: "id", value: id } };
-    expect(await describeTurn(t.cfg, t.herdr, "finished", cursor)).toMatchObject({ type: "finished", failed: true });
+    expect(await describeTurn(t.cfg, t.rex, "finished", cursor)).toMatchObject({ type: "finished", failed: true });
   });
 
   test("owed_work is the same whether the turn's report was delivered or dropped", async () => {
@@ -376,7 +376,7 @@ describe("work outlives the process, the scope and its coordination task", () =>
   test("a new StateStore and Gateway on the same directory still see it open", async () => {
     const t = setup();
     const res: any = await t.g.request("spawn_agent", { kind: "claude", name: "tester", repo: "app", prompt: "Long job" });
-    const again = new Gateway(t.cfg, t.herdr);
+    const again = new Gateway(t.cfg, t.rex);
     expect(Object.keys(new StateStore(t.state).work())).toEqual([res.work_id]);
     const out: any = await again.request("owed_work", {});
     expect(out.items).toEqual([expect.objectContaining({ pane_id: res.pane.pane_id, work: expect.objectContaining({ id: res.work_id, title: "Long job" }) })]);

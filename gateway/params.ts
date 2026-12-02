@@ -48,5 +48,5 @@ export function optStrArray(params: Params, key: string, maxItems: number, re: R
   return v as string[];
 }
 
-// Labels and names shown in the Herdr UI: one line, no control characters.
+// Labels and names shown in the Rex UI: one line, no control characters.
 export const LABEL_RE = /^[^\x00-\x1f\x7f]{1,80}$/;

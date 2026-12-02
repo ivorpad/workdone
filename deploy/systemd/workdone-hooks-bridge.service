@@ -1,10 +1,10 @@
 [Unit]
 Description=Forward the Docker-bridge socket to the inbound hooks listener on loopback
-Requires=workdone-hooks-bridge.socket herdr-mcp.service
-After=workdone-hooks-bridge.socket herdr-mcp.service
+Requires=workdone-hooks-bridge.socket workdone-mcp.service
+After=workdone-hooks-bridge.socket workdone-mcp.service
 
 [Service]
-# events.hooksPort in /etc/herdr-mcp/ovh.json.
+# events.hooksPort in /etc/workdone-mcp/ovh.json.
 ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:8793
 DynamicUser=yes
 PrivateTmp=yes

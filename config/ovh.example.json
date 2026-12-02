@@ -6,8 +6,8 @@
       "user": "mac-user",
       "host": "mac-name.your-tailnet.ts.net",
       "port": 22,
-      "identityFile": "/etc/herdr-mcp/ssh/id_ed25519",
-      "knownHostsFile": "/etc/herdr-mcp/ssh/known_hosts",
+      "identityFile": "/etc/workdone-mcp/ssh/id_ed25519",
+      "knownHostsFile": "/etc/workdone-mcp/ssh/known_hosts",
       "connectTimeoutSeconds": 10
     },
     "ovh": {
@@ -15,8 +15,8 @@
       "user": "debian",
       "host": "127.0.0.1",
       "port": 22,
-      "identityFile": "/etc/herdr-mcp/ssh/id_ed25519_ovh",
-      "knownHostsFile": "/etc/herdr-mcp/ssh/known_hosts",
+      "identityFile": "/etc/workdone-mcp/ssh/id_ed25519_ovh",
+      "knownHostsFile": "/etc/workdone-mcp/ssh/known_hosts",
       "connectTimeoutSeconds": 5
     }
   },

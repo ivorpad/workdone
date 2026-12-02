@@ -1,5 +1,5 @@
-// Gateway operations. Each op validates its params, checks that the Herdr pane or
-// agent it touches lives under an allowed root, then makes one typed socket call.
+// Gateway operations. Each op validates its params, checks that the Rex pane or agent
+// it touches lives under an allowed root, then makes typed calls to Rex (rex.ts).
 // Layout, agent orchestration and host ops live in their own modules.
 
 import { hostname } from "node:os";
@@ -7,14 +7,13 @@ import { stripVTControlCharacters } from "node:util";
 import {
   AGENT_NAME_RE, ALLOWED_KEYS, BRANCH_RE, GATEWAY_VERSION, GatewayError, READ_SOURCES, TARGET_RE,
   canonical, paneInScope, withinRoots, worktreePath,
-  type GatewayConfig, type HerdrCall, type RepoConfig,
+  type GatewayConfig, type RexCall, type RepoConfig,
 } from "./config.ts";
 import { agentOps, lifecycle } from "./agent-ops.ts";
 import { coordOps, dispatchSlice, INTENT, paneTask, sendOutcome } from "./coord-ops.ts";
 import { answerOps, approveMenus, menuScreen, type Approval } from "./answer-ops.ts";
 import { inputLine, parseDialog } from "./dialog.ts";
 import { gatedBy } from "./gated.ts";
-import { clearNote, showWatched } from "./sidebar.ts";
 import { hostOps } from "./host-ops.ts";
 import { openclawOps } from "./openclaw.ts";
 import { webhookOps } from "./webhooks.ts";
@@ -33,31 +32,22 @@ import { messageOps } from "./messages.ts";
 import { owedDigest, owedOps } from "./owed.ts";
 import { trackWork, workOps } from "./work.ts";
 import { agentReply } from "./transcript.ts";
-import { agentView, paneView, resultView, textOf, unseen, watchInfo, withWatch } from "./views.ts";
+import { agentView, paneView, resultView, textOf, watchInfo, withWatch } from "./views.ts";
 
 const SETTLED = new Set(["idle", "done", "blocked"]);
 // Results that carry the owed-work digest.
 const DIGESTED = new Set(["overview", "get_agent", "wait_agent", "spawn_agent", "start_agent", "prompt_agent", "steer_agent", "supervisor_status"]);
 
-// agent.explain answers with evidence for every rule (about 8 KB for Claude). Keep the verdict,
-// the rules that matched, the skip and fallback reasons, and a clipped preview of the winning region.
+// What Rex knows behind an agent's status: the CLI's root OSC 7501 report, how many
+// records it holds, and the foreground program. records can run to dozens (a CLI's tasks).
 function explainView(e: any) {
-  const rules: any[] = Array.isArray(e?.evaluated_rules) ? e.evaluated_rules : [];
-  const won = e?.matched_rule ?? null;
-  const preview = rules.find((r) => r.id === won?.id)?.evidence?.region_preview;
+  const fg = e?.foreground ?? null;
   return {
-    state: e?.state ?? null,
-    matched_rule: won && { id: won.id, state: won.state, region: won.region, priority: won.priority },
-    region_preview: typeof preview === "string" ? preview.slice(0, 300) : null,
-    also_matched: rules.filter((r) => r.matched && r.id !== won?.id).map((r) => `${r.id} (${r.state})`),
-    visible: { blocker: e?.visible_blocker ?? null, working: e?.visible_working ?? null, idle: e?.visible_idle ?? null },
-    skip_state_update: e?.skip_state_update ?? null,
-    skipped_update_reason: e?.skipped_update_reason ?? null,
-    fallback_reason: e?.fallback_reason ?? null,
-    screen_detection_skipped: e?.screen_detection_skipped ?? null,
-    screen_detection_skip_reason: e?.screen_detection_skip_reason ?? null,
-    manifest: e?.manifest_source ? `${e.manifest_source} ${e.manifest_version ?? ""}`.trim() : null,
-    warning: e?.warning ?? e?.remote_update_error ?? null,
+    status: e?.status ?? null,
+    source: e?.source ?? null,
+    report: e?.root ? { state: e.root.state ?? null, kind: e.root.kind ?? null, app: e.root.app ?? null, msg: typeof e.root.msg === "string" ? e.root.msg.slice(0, 300) : null, updated_at: e.root.updated_at ?? null } : null,
+    records: Array.isArray(e?.records) ? e.records.length : 0,
+    foreground: fg ? { pid: fg.pid ?? null, program: fg.argv0 ?? fg.name ?? null, cwd: fg.cwd ?? null } : null,
   };
 }
 
@@ -70,17 +60,17 @@ export class Gateway {
   readonly state: StateStore;
   private extra: Record<string, Op>;
   readonly leases: ReturnType<typeof leaseOps>;
-  // Brings the terminal app that hosts Herdr to the front; replaceable so tests never touch the desktop.
+  // Brings the Rex app to the front; replaceable so tests never touch the desktop.
   raiser: typeof raiseTerminal = raiseTerminal;
 
-  constructor(readonly cfg: GatewayConfig, readonly herdr: HerdrCall) {
+  constructor(readonly cfg: GatewayConfig, readonly rex: RexCall) {
     this.state = new StateStore(cfg.stateDir);
     this.leases = leaseOps(this);
     this.extra = { claim_agents: this.leases.claim_agents, release_agents: this.leases.release_agents, lease_check: this.leases.lease_check, lease_list: this.leases.lease_list, ...hostOps(cfg, (key) => this.repo(key).path), ...layoutOps(this), ...agentOps(this), ...consoleOps(this), ...owedOps(this), ...messageOps(this), ...hookOps(this), ...workOps(this), ...coordOps(this), ...answerOps(this), ...jobOps(cfg), ...openclawOps(cfg), ...webhookOps(cfg), ...(cfg.execInPane ? paneExecOps(this) : {}) };
   }
 
   async scopedAgent(target: string) {
-    const res = await this.herdr("agent.get", { target });
+    const res = await this.rex("agent.get", { target });
     const agent = res.agent ?? res;
     // Out-of-scope agents are reported as missing so their existence does not leak.
     if (!paneInScope(agent, this.cfg.allowedRoots)) throw new GatewayError("agent_not_found", `agent ${target} not found`);
@@ -88,7 +78,7 @@ export class Gateway {
   }
 
   async scopedPane(paneId: string) {
-    const res = await this.herdr("pane.get", { pane_id: paneId });
+    const res = await this.rex("pane.get", { pane_id: paneId });
     const pane = res.pane ?? res;
     if (!paneInScope(pane, this.cfg.allowedRoots)) throw new GatewayError("pane_not_found", `pane ${paneId} not found`);
     return pane;
@@ -122,28 +112,28 @@ export class Gateway {
     return optInt(params, "timeout_ms", 1000, this.cfg.maxWaitMs) ?? Math.min(dflt, this.cfg.maxWaitMs);
   }
 
-  // From an agent Herdr reports blocked: gives the go-ahead to each menu that only wants
+  // From an agent Rex reports blocked: gives the go-ahead to each menu that only wants
   // one and waits again, until the agent settles, stops at a question, or deadline.
-  // agent is Herdr's agent as last seen, null when the wait ran out while it worked.
+  // agent is the agent as last seen, null when the wait ran out while it worked.
   async settleThrough(paneId: string, via: string, deadline: number, agent: any): Promise<{ agent: any; approved: Approval[] }> {
     const approved: Approval[] = [];
     while (agent?.agent_status === "blocked" && approved.length < 20) {
-      const got = await approveMenus(this.cfg, this.herdr, paneId, via, { waitMs: 20_000 });
+      const got = await approveMenus(this.cfg, this.rex, paneId, via, { waitMs: 20_000 });
       if (got.approved.length === 0) {
         // A question, or a menu another process answered while this one waited for it.
-        agent = (await this.herdr("agent.get", { target: paneId })).agent;
+        agent = (await this.rex("agent.get", { target: paneId })).agent;
         if (agent?.agent_status === "blocked") break;
       }
       approved.push(...got.approved);
       const left = deadline - Date.now();
       if (left < 1000) {
-        agent = (await this.herdr("agent.get", { target: paneId })).agent;
+        agent = (await this.rex("agent.get", { target: paneId })).agent;
         break;
       }
-      agent = await this.herdr("agent.wait", { target: paneId, until: ["idle", "done", "blocked"], timeout_ms: left }, left + 10_000).then(
+      agent = await this.rex("agent.wait", { target: paneId, until: ["idle", "done", "blocked"], timeout_ms: left }, left + 10_000).then(
         (r) => r?.agent ?? r,
         (err) => {
-          if (err instanceof GatewayError && (err.code === "timeout" || err.code === "herdr_timeout")) return null;
+          if (err instanceof GatewayError && (err.code === "timeout" || err.code === "rex_timeout")) return null;
           throw err;
         },
       );
@@ -257,26 +247,15 @@ export class Gateway {
     const cfg = this.cfg;
     switch (op) {
       case "bridge_status": {
-        const pong = await this.herdr("ping", {});
+        const pong = await this.rex("ping", {});
         return {
           gateway_version: GATEWAY_VERSION,
           host: hostname(),
           platform: process.platform,
-          herdr_version: pong.version,
-          herdr_protocol: pong.protocol,
-          // The native Herdr app's core on this machine ({version, core, live}), null when none runs (herdr-core.ts).
-          herdr_core: pong.herdr_core ?? null,
-          // What runs where now, as against what the config allows (capabilities): Ghostty's
-          // herdr may be stopped on a machine that moved to the native app (both-herdrs.ts).
-          herdr_running: pong.herdr_unavailable !== true,
-          // Off on purpose ("herdr": false), as against stopped or crashed.
-          ...(pong.herdr_off ? { herdr_off: true } : {}),
-          runs_on: {
-            exec: !cfg.allowExec ? null : !cfg.execInPane ? "ssh" : pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,
-            agents: pong.herdr_unavailable !== true ? "herdr" : pong.herdr_core ? "hc" : null,
-            worktrees: pong.herdr_unavailable !== true ? "herdr" : "git",
-          },
-          ...(pong.herdr_unavailable === true ? { herdr_only: ["move_pane", "remove_worktree", "rename of a pane, tab or workspace"] } : {}),
+          // This machine's Rex server: version, API revision and session count.
+          rex: pong.rex ?? null,
+          // exec runs as the ssh login, or in a Rex pane in the owner's desktop session.
+          exec_via: !cfg.allowExec ? null : cfg.execInPane ? "pane" : "ssh",
           allowed_roots: cfg.allowedRoots,
           repos: Object.keys(cfg.repos),
           agent_kinds: cfg.agentKinds,
@@ -307,27 +286,27 @@ export class Gateway {
       }
 
       case "list_agents": {
-        const res = await this.herdr("agent.list", {});
-        return { agents: (res.agents ?? []).filter((a: any) => paneInScope(a, cfg.allowedRoots)).map(agentView), ...unseen(res) };
+        const res = await this.rex("agent.list", {});
+        return { agents: (res.agents ?? []).filter((a: any) => paneInScope(a, cfg.allowedRoots)).map(agentView) };
       }
 
       case "get_agent": {
         const agent = await this.scopedAgent(str(params, "target", TARGET_RE));
         const task = paneTask(this, agent.pane_id, agent.name ?? null, agent.agent_session?.value ?? null);
         const view: Record<string, unknown> = { ...agentView(agent), ...(await lifecycle(this, agent, this.state.watched())), ...(task ? { task } : {}) };
-        // input_line: true costs one more Herdr read (a second or more on a remote machine),
+        // input_line: true costs one more screen read (a second or more on a remote machine),
         // so polling callers leave it off. It tells a suggestion the agent drew dim in its
         // input box (ghost: true) from text the owner typed and did not send.
         if (optBool(params, "input_line", false)) {
-          const raw = await this.herdr("agent.read", { target: agent.pane_id, source: "visible", lines: 20, format: "ansi", strip_ansi: false }).catch(() => null);
+          const raw = await this.rex("agent.read", { target: agent.pane_id, source: "visible", lines: 20, format: "ansi", strip_ansi: false }).catch(() => null);
           view.input_line = raw ? inputLine(textOf(raw)) : null;
         }
         if (!optBool(params, "explain", false)) return view;
-        // Herdr's own reasoning for the status, to tell its detection apart from ours. Servers
-        // before agent.explain reject the method: get_agent still answers.
-        const explain = await this.herdr("agent.explain", { target: agent.pane_id })
+        // What Rex knows behind the status (the CLI's own report, the foreground program), to
+        // tell a wrong report apart from our reading of it.
+        const explain = await this.rex("agent.explain", { target: agent.pane_id })
           .then((res) => explainView(res?.explain ?? res))
-          .catch((err) => ({ error: (err as GatewayError).code ?? "herdr_error" }));
+          .catch((err) => ({ error: (err as GatewayError).code ?? "rex_error" }));
         return "error" in explain ? { ...view, explain: null, explain_error: explain.error } : { ...view, explain };
       }
 
@@ -335,7 +314,7 @@ export class Gateway {
         const agent = await this.scopedAgent(str(params, "target", TARGET_RE));
         const source = optEnum(params, "source", [...READ_SOURCES, "reply"] as const, "recent_unwrapped");
         // For the reply source the transcript is the answer; for the others it only feeds attention.
-        const reply = await agentReply(cfg, agent, { herdr: this.herdr, since: this.state.watched()[agent.pane_id]?.since ?? null }).catch((err) => {
+        const reply = await agentReply(cfg, agent, { rex: this.rex, since: this.state.watched()[agent.pane_id]?.since ?? null }).catch((err) => {
           if (source === "reply") throw err;
           return null;
         });
@@ -345,23 +324,13 @@ export class Gateway {
         }
         const lines = optInt(params, "lines", 1, cfg.maxReadLines) ?? 120;
         // strip_ansi false keeps the escapes, e.g. to tell Claude Code's dim (ESC[2m) suggested
-        // prompt from typed input. Herdr's own strip_ansi flag changes nothing: format "ansi"
-        // does, on visible and recent; detection is plain text either way.
+        // prompt from typed input.
         const ansi = !optBool(params, "strip_ansi", true);
-        const read = (src: string) => this.herdr("agent.read", { target: agent.pane_id, source: src, lines, format: ansi ? "ansi" : "text", strip_ansi: !ansi });
-        let used: string = source;
-        // Herdr only scrolls back through an idle agent's screen: show a working one's visible screen.
-        const res = await read(source).catch(async (err) => {
-          if (!(err instanceof GatewayError && err.code === "agent_not_idle") || source === "visible") throw err;
-          used = "visible";
-          return await read("visible");
-        });
+        const res = await this.rex("agent.read", { target: agent.pane_id, source, lines, format: ansi ? "ansi" : "text", strip_ansi: !ansi });
         const view = { ...agentView(agent), ...(await lifecycle(this, agent, this.state.watched(), { reply, screen: ansi ? stripVTControlCharacters(textOf(res)) : textOf(res) })) };
         const out: Record<string, unknown> = { agent: view, text: res.text ?? res.read?.text ?? res };
         // What the input box holds and whether the agent wrote it (dim), from the raw read.
-        // Herdr's detection buffer is plain text whatever the format, so there it is unknown.
-        if (ansi) out.input_line = used === "detection" ? null : inputLine(textOf(res));
-        if (used !== source) Object.assign(out, { source: used, note: "the agent is working, so this is its visible screen; scrollback reads work once it is idle" });
+        if (ansi) out.input_line = inputLine(textOf(res));
         if (reply?.in_progress) out.in_progress = reply.in_progress;
         return out;
       }
@@ -377,24 +346,24 @@ export class Gateway {
         const timeout = this.waitMs(params, 60_000);
         const deadline = Date.now() + timeout;
         const approved: Approval[] = [];
-        // Herdr refuses to prompt a blocked agent itself, but it does not flag every menu:
-        // Cursor's and Codex's folder trust, Codex's update and model notices. Typed text
+        // A blocked agent is refused, but not every menu reports blocked: Cursor's and
+        // Codex's folder trust, Codex's update and model notices. Typed text
         // would land in the menu. Without the screen there is no telling, so a failed read fails the prompt.
         if (agent.agent_status !== "blocked") {
-          let dialog = parseDialog(await menuScreen(this.herdr, agent.pane_id));
+          let dialog = parseDialog(await menuScreen(this.rex, agent.pane_id));
           // Those only want a go-ahead: give it, and prompt once the agent is ready.
           if (dialog) {
-            const got = await approveMenus(cfg, this.herdr, agent.pane_id, "prompt_agent", { waitMs: 20_000, kinds: ["trust", "notice"] });
+            const got = await approveMenus(cfg, this.rex, agent.pane_id, "prompt_agent", { waitMs: 20_000, kinds: ["trust", "notice"] });
             if (got.approved.length) {
               approved.push(...got.approved);
-              await this.herdr("agent.wait", { target: agent.pane_id, until: ["idle", "done"], timeout_ms: 15_000 }, 25_000).catch(() => null);
-              dialog = parseDialog(await menuScreen(this.herdr, agent.pane_id));
+              await this.rex("agent.wait", { target: agent.pane_id, until: ["idle", "done"], timeout_ms: 15_000 }, 25_000).catch(() => null);
+              dialog = parseDialog(await menuScreen(this.rex, agent.pane_id));
             }
           }
           if (dialog) {
             throw new GatewayError(
               "agent_blocked",
-              `the agent is showing a menu Herdr does not flag: ${dialog.text.replace(/\s*\n\s*/g, " / ")}. Answer it with answer_agent first`,
+              `the agent is showing a menu its CLI does not report: ${dialog.text.replace(/\s*\n\s*/g, " / ")}. Answer it with answer_agent first`,
             );
           }
         }
@@ -420,7 +389,7 @@ export class Gateway {
         const unmark = marking.mark(sent);
         let res: any;
         try {
-          res = await this.herdr(
+          res = await this.rex(
             "agent.prompt",
             { target: agent.pane_id, text: sent, wait: wait ? { timeout_ms: Math.max(1000, deadline - Date.now()) } : null },
             wait ? timeout + 10_000 : undefined,
@@ -428,7 +397,7 @@ export class Gateway {
         } catch (err) {
           // A wait that times out still delivered the prompt (unless it never left whole): report
           // on it when it finishes, and tell the caller it is working rather than failing the call.
-          if (!(wait && err instanceof GatewayError && (err.code === "timeout" || (err.code === "herdr_timeout" && sendOutcome(err) === "unknown")))) {
+          if (!(wait && err instanceof GatewayError && (err.code === "timeout" || (err.code === "rex_timeout" && sendOutcome(err) === "unknown")))) {
             if (asked && !asked.already_pending) this.state.dropResult(agent.pane_id, asked.result_id);
             unmark();
             // Refused: the pending binding is dropped. Unknown: kept for reconciliation,
@@ -436,21 +405,20 @@ export class Gateway {
             dispatch?.settle(sendOutcome(err));
             throw err;
           }
-          // Herdr's own wait expired after it took the prompt; no answer at all from the
-          // socket leaves delivery unknown.
+          // The wait expired after the prompt went in; no answer at all from Rex leaves
+          // delivery unknown.
           const sentState = dispatch?.settle((err as GatewayError).code === "timeout" ? "delivered" : "unknown");
           // A bound prompt in doubt is not reported as started: no turn is expected of it.
           if (sentState?.state === "unknown") {
             const out: Record<string, unknown> = {
               submitted: null, waited: true, timed_out: true, status: "unknown", dispatch: sentState,
-              note: "Herdr did not answer: whether the prompt went in is unknown, and it is not resent. The task shows protocol dispatch_unknown; read the agent, then coord_update the task with dispatch: delivered or lost",
+              note: "Rex did not answer: whether the prompt went in is unknown, and it is not resent. The task shows protocol dispatch_unknown; read the agent, then coord_update the task with dispatch: delivered or lost",
             };
             if (approved.length) out.auto_approved = approved;
             if (asked) out.result_request = resultView(asked);
             return out;
           }
           this.state.prompted(agent.pane_id, watchInfo(agent), null, false);
-          clearNote(this.herdr, agent.pane_id);
           const out: Record<string, unknown> = {
             submitted: true, waited: true, timed_out: true, status: "working",
             note: "the prompt went in and the agent is still working: don't resend; owed_work shows when it finishes",
@@ -464,24 +432,23 @@ export class Gateway {
         // The footer was left off: make sure the agent's hook said who sent it.
         const markerId = marking.id();
         const senderNote = markerId ? await confirmSend(this, agent.pane_id, markerId, prov!) : null;
-        if (senderNote && senderNote !== "hook") res = (await this.herdr("agent.get", { target: agent.pane_id }).catch(() => null)) ?? res;
+        if (senderNote && senderNote !== "hook") res = (await this.rex("agent.get", { target: agent.pane_id }).catch(() => null)) ?? res;
         let status = res?.agent?.agent_status ?? res?.agent_status ?? res?.status;
         // Stopped at a menu mid-turn: a go-ahead is given and the wait goes on.
         if (wait && status === "blocked") {
           const through = await this.settleThrough(agent.pane_id, "prompt_agent", deadline, res?.agent ?? { agent_status: status });
           if (through.approved.length) {
             approved.push(...through.approved);
-            res = { ...res, agent: through.agent ?? (await this.herdr("agent.get", { target: agent.pane_id })).agent };
+            res = { ...res, agent: through.agent ?? (await this.rex("agent.get", { target: agent.pane_id })).agent };
             status = res.agent?.agent_status;
           }
         }
         const settled = wait && SETTLED.has(status);
         this.state.prompted(agent.pane_id, watchInfo(agent), res?.agent ?? { agent_status: status }, settled);
-        clearNote(this.herdr, agent.pane_id);
         const out: Record<string, unknown> = { submitted: true, waited: wait, status: status ?? null, result: res, ...(sentState ? { task_slice: true, dispatch: sentState } : {}), ...(senderNote && senderNote !== "hook" ? { sender_note: senderNote } : {}) };
         if (approved.length) out.auto_approved = approved;
         if (settled && status !== "blocked") {
-          const reply = await agentReply(cfg, agent, { freshFor: sent, herdr: this.herdr });
+          const reply = await agentReply(cfg, agent, { freshFor: sent, rex: this.rex });
           if (reply) out.reply = reply;
           // The turn ended inside this call: its answer is the result, so nothing is owed.
           if (asked) {
@@ -498,28 +465,24 @@ export class Gateway {
         if (!Array.isArray(keys) || keys.length === 0 || keys.length > 10 || !keys.every((k) => ALLOWED_KEYS.has(k))) {
           throw new GatewayError("invalid_params", `keys must be 1-10 of: ${[...ALLOWED_KEYS].join(" ")}`);
         }
-        return await this.herdr("agent.send_keys", { target: agent.pane_id, keys });
+        return await this.rex("agent.send_keys", { target: agent.pane_id, keys });
       }
 
       case "list_panes": {
-        // Every pane, shell or agent. Herdr's pane records name the agent's CLI, not the
-        // agent: its name comes from the agent list.
-        const [res, agents] = await Promise.all([this.herdr("pane.list", {}), this.herdr("agent.list", {}).catch(() => null)]);
-        const names = new Map<string, string>();
-        for (const a of agents?.agents ?? []) if (typeof a?.name === "string") names.set(a.pane_id, a.name);
+        // Every pane, shell or agent.
+        const res = await this.rex("pane.list", {});
         const watched = this.state.watched();
         return {
           panes: (res.panes ?? []).filter((p: any) => paneInScope(p, cfg.allowedRoots)).map((p: any) => {
             const view = withWatch(paneView(p), watched);
-            return p.agent ? { ...view, name: names.get(p.pane_id) ?? p.name ?? null } : view;
+            return p.agent ? { ...view, name: p.name ?? null } : view;
           }),
-          ...unseen(res),
         };
       }
 
       case "read_pane": {
         const pane = await this.scopedPane(str(params, "pane_id", TARGET_RE));
-        const res = await this.herdr("pane.read", {
+        const res = await this.rex("pane.read", {
           pane_id: pane.pane_id,
           source: optEnum(params, "source", READ_SOURCES, "recent_unwrapped"),
           lines: optInt(params, "lines", 1, cfg.maxReadLines) ?? 120,
@@ -531,7 +494,7 @@ export class Gateway {
 
       case "split_pane": {
         const pane = await this.scopedPane(str(params, "pane_id", TARGET_RE));
-        const res = await this.herdr("pane.split", {
+        const res = await this.rex("pane.split", {
           target_pane_id: pane.pane_id,
           direction: optEnum(params, "direction", ["right", "down"] as const, "right"),
           cwd: this.cwdFrom(params, pane.foreground_cwd ?? pane.cwd),
@@ -550,28 +513,26 @@ export class Gateway {
         // A shell pane has no agent, so anything still watched there is left over from one that exited.
         this.state.unwatch(pane.pane_id);
         const watch = optBool(params, "watch", true);
-        showWatched(this.herdr, pane.pane_id, false);
         const manage = async (agent: any) => {
           if (!watch) return;
           this.state.manage(pane.pane_id, { ...watchInfo(pane), name, kind, launch, role }, agent, true);
           await this.startSupervision(pane.pane_id, pane.foreground_cwd ?? pane.cwd, agent);
-          showWatched(this.herdr, pane.pane_id, true);
         };
         this.recordLaunch("start_agent", pane.pane_id, name, launch);
         let res: any = null;
         let notReady: GatewayError | null = null;
         try {
-          res = await this.herdr("agent.start", { pane_id: pane.pane_id, kind, name, args, timeout_ms: 30_000 }, 45_000);
+          res = await this.rex("agent.start", { pane_id: pane.pane_id, kind, name, args, timeout_ms: 30_000 }, 45_000);
         } catch (err) {
           // agent_not_ready: it started but sits at a dialog, e.g. folder trust.
           if (!(err instanceof GatewayError && err.code === "agent_not_ready")) throw err;
           notReady = err;
         }
         // A new agent can open on menus that only want a go-ahead: folder trust, an update notice.
-        const got = await approveMenus(cfg, this.herdr, pane.pane_id, "start_agent", { waitMs: 20_000 });
+        const got = await approveMenus(cfg, this.rex, pane.pane_id, "start_agent", { waitMs: 20_000 });
         if (got.approved.length) {
-          const ready = await this.herdr("agent.wait", { target: pane.pane_id, until: ["idle", "done", "blocked"], timeout_ms: 30_000 }, 40_000).catch(() => null);
-          res = { ...res, agent: ready?.agent ?? (await this.herdr("agent.get", { target: pane.pane_id }).catch(() => null))?.agent, auto_approved: got.approved };
+          const ready = await this.rex("agent.wait", { target: pane.pane_id, until: ["idle", "done", "blocked"], timeout_ms: 30_000 }, 40_000).catch(() => null);
+          res = { ...res, agent: ready?.agent ?? (await this.rex("agent.get", { target: pane.pane_id }).catch(() => null))?.agent, auto_approved: got.approved };
         } else if (notReady) {
           await manage({ agent_status: "blocked" });
           throw notReady;
@@ -596,13 +557,13 @@ export class Gateway {
         if (gated && params.confirm !== true) {
           throw new GatewayError("needs_confirmation", `this command runs a ${gated}, which is the owner's call: ask them, then call again with confirm: true`);
         }
-        await this.herdr("pane.send_input", { pane_id: pane.pane_id, text: command, keys: ["enter"] });
+        await this.rex("pane.send_input", { pane_id: pane.pane_id, text: command, keys: ["enter"] });
         return { started: true, pane_id: pane.pane_id };
       }
 
       case "list_worktrees": {
         const repo = this.repo(str(params, "repo"));
-        return await this.herdr("worktree.list", { cwd: repo.path });
+        return await this.rex("worktree.list", { cwd: repo.path });
       }
 
       case "create_worktree": {
@@ -610,7 +571,7 @@ export class Gateway {
         const repo = this.repo(key);
         const branch = str(params, "branch", BRANCH_RE);
         const path = worktreePath(key, repo, branch, cfg);
-        const res = await this.herdr("worktree.create", { cwd: repo.path, branch, path, focus: false }, 60_000);
+        const res = await this.rex("worktree.create", { cwd: repo.path, branch, path, focus: false }, 60_000);
         if (res?.workspace?.workspace_id) this.state.remember("workspaces", res.workspace.workspace_id);
         if (res?.tab?.tab_id) this.state.remember("tabs", res.tab.tab_id);
         if (res?.root_pane?.pane_id) this.state.remember("panes", res.root_pane.pane_id);
@@ -620,12 +581,12 @@ export class Gateway {
       case "remove_worktree": {
         if (!cfg.allowWorktreeRemove) throw new GatewayError("capability_disabled", "worktree removal is disabled in the gateway config");
         const workspaceId = str(params, "workspace_id", TARGET_RE);
-        const panes = (await this.herdr("pane.list", { workspace_id: workspaceId })).panes ?? [];
+        const panes = (await this.rex("pane.list", { workspace_id: workspaceId })).panes ?? [];
         if (panes.length === 0 || !panes.every((p: any) => paneInScope(p, cfg.allowedRoots))) {
           throw new GatewayError("workspace_not_found", `workspace ${workspaceId} not found`);
         }
         const disposable = ownerMayClose(this, `worktree workspace ${workspaceId}`, panes, params);
-        const res = await this.herdr("worktree.remove", { workspace_id: workspaceId, force: false }, 60_000);
+        const res = await this.rex("worktree.remove", { workspace_id: workspaceId, force: false }, 60_000);
         for (const p of disposable) this.state.forget("disposable", p);
         return res;
       }
@@ -635,7 +596,7 @@ export class Gateway {
     }
   }
 
-  // The Herdr kind and args for a new agent: the CLI (kind), then a model family from
+  // The CLI and args for a new agent: the CLI (kind), then a model family from
   // agentModels at the effort asked for, else the CLI's default model there, else the
   // CLI on its own default with no model args.
   // Every agent WorkDone starts is recorded with the model and effort that launched,

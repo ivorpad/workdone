@@ -1,11 +1,11 @@
 // Webhooks this machine calls for ChatGPT (send_webhook), such as a Cursor automation's
 // trigger. They live in gateway.json "webhooks" and need allowWebhookSend. The gateway is one
 // process per ssh call, so a webhook added or removed there is live on the next call.
-// The POST goes out from this machine because herdr-mcp's egress is pinned to fixed
+// The POST goes out from this machine because workdone-mcp's egress is pinned to fixed
 // addresses, and targets behind short-TTL DNS can't be pinned.
 //
 // "webhooks": { "cursorbot": { "description": "...", "url": "https://...",
-//                              "authorizationFile": "~/.config/herdr-chatgpt/webhooks/cursorbot.token" } }
+//                              "authorizationFile": "~/.config/workdone/webhooks/cursorbot.token" } }
 //
 // The URL and the token file are the credentials: the file holds the bearer token alone,
 // mode 600, and neither is ever returned.

@@ -67,7 +67,7 @@ describe("findReply", () => {
 
 describe("files", () => {
   test("finds a transcript by session id and reads the last reply", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-tr-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-tr-"));
     const id = "15c598c3-7545-4add-a8cc-4fd01efe6590";
     mkdirSync(join(root, "-Users-me-src-app"), { recursive: true });
     const file = join(root, "-Users-me-src-app", `${id}.jsonl`);
@@ -150,19 +150,19 @@ describe("cursor files", () => {
     return join(dir, `${id}.jsonl`);
   };
   test("finds the transcript by the folder slug, else by scanning", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-cur-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-cur-"));
     const file = write(root, "Users-me-src-tries-2026-08-26-relay", [ask("hi"), act("hello"), ended()]);
     expect(findCursorTranscript([root], id, "/Users/me/src/tries/2026-08-26-relay")).toBe(file);
     expect(findCursorTranscript([root], id, "/elsewhere")).toBe(file);
     expect(findCursorTranscript([root], "00000000-0000-4000-8000-000000000000")).toBeNull();
   });
   test("a settled answer is dated by the file's last write", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-cur-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-cur-"));
     const file = write(root, "Users-me-app", [ask("hi"), act("hello"), ended()]);
     expect(lastCursorReply(file, 100)).toMatchObject({ text: "hello", at: statSync(file).mtime.toISOString() });
   });
   test("agentReply reads a Cursor agent's transcript", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-cur-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-cur-"));
     write(root, "Users-me-app", [ask("Reply with OK"), act("OK"), ended()]);
     const agent = { agent: "cursor", cwd: "/Users/me/app", agent_session: { kind: "id", value: id } };
     const reply = await agentReply({ transcriptRoots: [], cursorTranscriptRoots: [root], codexSessionRoots: [], opencodeDb: null, piSessionRoots: [] }, agent, { freshFor: "Reply with OK" });

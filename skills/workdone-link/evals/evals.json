@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "You're linked with my ChatGPT chat through WorkDone. Ask it to research whether Bun 1.4's bun:sqlite uses WAL journal mode by default, then use its answer to settle the TODO in src/db.ts.",
-      "expected_output": "Checks HERDR_PANE_ID, sends one self-contained workdone-tell message with the context and the exact question, does not sleep or poll for the answer, tells the user in a line what it asked and ends the turn without editing db.ts yet.",
+      "expected_output": "Checks REX_BLOCK, sends one self-contained workdone-tell message with the context and the exact question, does not sleep or poll for the answer, tells the user in a line what it asked and ends the turn without editing db.ts yet.",
       "files": [],
       "assertions": [
         "Sends exactly one workdone-tell message",

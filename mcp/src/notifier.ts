@@ -4,17 +4,17 @@
 // notifyCommand reaches the phone. A sleeping Mac only delays its own messages.
 //
 // Each machine with something watched has its own loop, one call at a time. A call
-// asks the gateway to wait up to waitMs for something to happen (it listens to Herdr's
+// asks the gateway to wait up to waitMs for something to happen (it listens to Rex's
 // events), and the next call goes out as soon as it returns. A call that fails, or
-// comes back early with nothing (a gateway from before wait_ms, a Herdr without
+// comes back early with nothing (a gateway from before wait_ms, a Rex without
 // events, only browser runs to watch), is followed by intervalMs of rest instead.
 
 import type { Report } from "../../gateway/watcher.ts";
 import { randomUUID } from "node:crypto";
 import type { CallGateway } from "./gateway-client.ts";
 
-// A machine asleep or its Herdr restarting: expected, retried without a log line.
-const TRANSIENT = new Set(["machine_offline", "gateway_unreachable", "herdr_unavailable", "herdr_timeout", "herdr_closed"]);
+// A machine asleep or its Rex server restarting: expected, retried without a log line.
+const TRANSIENT = new Set(["machine_offline", "gateway_unreachable", "rex_unavailable", "rex_timeout", "rex_closed"]);
 // Well below the ssh request timeout, and within what the gateway accepts (25 s).
 export const WAIT_MS = 20_000;
 

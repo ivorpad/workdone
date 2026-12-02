@@ -3,23 +3,23 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { StateStore } from "../gateway/state.ts";
 
-// A fake Herdr like the one in layout-agents.test.ts, with worktree.create. Without a
-// path it does what Herdr does: puts the worktree under ~/.herdr/worktrees.
+// A fake Rex like the one in layout-agents.test.ts, with worktree.create. Without a
+// path it does what Rex does: puts the worktree under ~/.elsewhere/worktrees.
 function world() {
   const panes: Record<string, any> = {};
   const sent: Array<[string, any]> = [];
   let n = 0;
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "pane.report_metadata") return { type: "ok" };
     sent.push([method, params]);
     switch (method) {
       case "worktree.create": {
         const id = `w8${++n}`;
-        const cwd = params.path ?? `/Users/me/.herdr/worktrees/app/${params.branch}`;
+        const cwd = params.path ?? `/Users/me/.elsewhere/worktrees/app/${params.branch}`;
         const pane = { pane_id: `${id}:p1`, workspace_id: id, tab_id: `${id}:t1`, cwd };
         panes[pane.pane_id] = pane;
         return { workspace: { workspace_id: id, label: params.label }, tab: { tab_id: `${id}:t1` }, root_pane: pane, worktree: { path: cwd, branch: params.branch } };
@@ -45,18 +45,18 @@ function world() {
         return {};
     }
   };
-  return { panes, sent, herdr };
+  return { panes, sent, rex };
 }
 
-function gateway(extra: Record<string, unknown> = {}, wrap: (h: HerdrCall) => HerdrCall = (h) => h) {
+function gateway(extra: Record<string, unknown> = {}, wrap: (h: RexCall) => RexCall = (h) => h) {
   timing.key = timing.text = timing.settle = 0;
   const w = world();
-  const state = mkdtempSync(join(tmpdir(), "herdr-wt-"));
+  const state = mkdtempSync(join(tmpdir(), "workdone-wt-"));
   const cfg = loadConfig({
     allowedRoots: ["/srv/allowed"], repos: { app: { path: "/srv/allowed/app" } }, stateDir: state, transcriptRoots: [state],
     cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["claude"], ...extra,
   });
-  return { ...w, state, gw: new Gateway(cfg, wrap(w.herdr)) };
+  return { ...w, state, gw: new Gateway(cfg, wrap(w.rex)) };
 }
 
 const methods = (sent: Array<[string, any]>) => sent.map(([m]) => m);
@@ -78,7 +78,7 @@ describe("worktrees stay inside the allowed roots", () => {
     expect(sent).toEqual([["worktree.create", { cwd: "/srv/allowed/app", branch: "spike", path: "/srv/allowed/app.worktrees/spike", focus: false }]]);
   });
 
-  test("a worktree folder outside the roots is refused before Herdr creates anything", async () => {
+  test("a worktree folder outside the roots is refused before Rex creates anything", async () => {
     // The repo is the root itself, so its sibling folder is outside it.
     const { gw, sent } = gateway({ allowedRoots: ["/srv/allowed/app"] });
     const refusal = { code: "path_not_allowed", message: expect.stringMatching(/\/srv\/allowed\/app\.worktrees\/fix\/login.*set worktreeRoot/) };
@@ -99,13 +99,13 @@ describe("worktrees stay inside the allowed roots", () => {
     expect(() => loadConfig({ allowedRoots: ["/srv/allowed/app"], worktreeRoot: "/srv/elsewhere" })).toThrow("worktreeRoot is outside allowedRoots");
   });
 
-  test("spawn_agent starts no agent in a pane Herdr placed outside the roots", async () => {
-    // A Herdr that ignores path, as one without it would.
+  test("spawn_agent starts no agent in a pane Rex placed outside the roots", async () => {
+    // A Rex that ignores path, as one without it would.
     const { gw, sent } = gateway({}, (h) => (m, p) => h(m, m === "worktree.create" ? { ...p, path: undefined } : p));
     const err: any = await gw.handle("spawn_agent", { kind: "claude", name: "fixer", repo: "app", worktree_branch: "fix/login", prompt: "start" }).catch((e) => e);
     expect(err.code).toBe("path_not_allowed");
     expect(err.message).toContain("w81:p1");
-    expect(err.message).not.toContain(".herdr");
+    expect(err.message).not.toContain(".elsewhere");
     expect(methods(sent)).toEqual(["worktree.create"]);
   });
 });
@@ -130,7 +130,7 @@ describe("watcher", () => {
     expect(JSON.stringify([found, inbox])).not.toContain("secret");
   });
 
-  test("an agent Herdr no longer lists is gone, as before", async () => {
+  test("an agent Rex no longer lists is gone, as before", async () => {
     const { gw, state } = watching(null);
     expect(await gw.handle("watch_poll", {})).toMatchObject({ messages: ["fixer in app is gone (pane closed or agent exited)"], remaining: 0 });
     expect(new StateStore(state).inbox().map((e) => e.text)).toEqual(["gone"]);

@@ -1,4 +1,4 @@
-// Herdr layout ops: workspaces, tabs, renaming, focus, moving and closing, and raw
+// Rex layout ops: workspaces, tabs, renaming, focus, moving and closing, and raw
 // pane input. A tab or workspace is in scope when it holds at least one in-scope
 // pane; closing one also needs every pane in it to be in scope.
 
@@ -10,7 +10,7 @@ import type { Gateway } from "./gateway.ts";
 import { LEASE_CHECKED } from "./leases.ts";
 import { LABEL_RE, optBool, optEnum, optStr, optStrArray, str, type Op, type Params } from "./params.ts";
 import type { ClosedPane, ClosedRecord, CreatedKind } from "./state.ts";
-import { agentView, paneView, unseen } from "./views.ts";
+import { agentView, paneView } from "./views.ts";
 
 function need<T extends string>(params: Params, key: string, values: readonly T[]): T {
   const v = params[key];
@@ -42,7 +42,7 @@ export function ownerMayClose(g: Gateway, what: string, panes: any[], params: Pa
   return panes.map((p) => p.pane_id).filter((id) => disposable.has(id));
 }
 
-// What a close kills, as Herdr reports it right now. Herdr's pane records carry the
+// What a close kills, as Rex reports it right now. Rex's pane records carry the
 // agent's kind, not its name: that comes from its agent list.
 type Target = ReturnType<typeof target>;
 function target(p: any, names: Map<string, string | null>) {
@@ -96,14 +96,14 @@ function mismatch(kind: string, id: string, exp: Expected[], live: Target[]): st
   return null;
 }
 
-// How long close waits for Herdr to show the target gone. Tests set ms to 0.
+// How long close waits for Rex to show the target gone. Tests set ms to 0.
 export const closeTiming = { tries: 6, ms: 250 };
 
 export function layoutOps(g: Gateway): Record<string, Op> {
   const inScope = (p: any) => paneInScope(p, g.cfg.allowedRoots);
 
   async function members(kind: "tab" | "workspace", id: string) {
-    const all = (await g.herdr("pane.list", {})).panes ?? [];
+    const all = (await g.rex("pane.list", {})).panes ?? [];
     const panes = all.filter((p: any) => (kind === "tab" ? p.tab_id : p.workspace_id) === id);
     const visible = panes.filter(inScope);
     if (visible.length === 0) throw new GatewayError(`${kind}_not_found`, `${kind} ${id} not found`);
@@ -120,7 +120,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
   async function targetsOf(panes: any[]): Promise<Target[]> {
     const names = new Map<string, string | null>();
     if (panes.some((p) => p.agent)) {
-      const agents = (await g.herdr("agent.list", {}).catch(() => null))?.agents ?? [];
+      const agents = (await g.rex("agent.list", {}).catch(() => null))?.agents ?? [];
       for (const a of agents) if (typeof a?.pane_id === "string") names.set(a.pane_id, a.name ?? null);
     }
     return panes.map((p) => target(p, names));
@@ -134,10 +134,10 @@ export function layoutOps(g: Gateway): Record<string, Op> {
     throw new GatewayError("agent_working", `not closed: ${working.map(describe).join("; ")} is working. Closing kills its turn: tell the owner, and close with even_if_working: true only if they want it stopped mid-turn`, { panes: working.map((t) => t.pane_id), targets: targets.map(identity) });
   }
 
-  // The target as Herdr has it now, read raw: a pane that left the roots is not "gone".
+  // The target as Rex has it now, read raw: a pane that left the roots is not "gone".
   async function look(kind: "pane" | "tab" | "workspace", id: string): Promise<{ gone: boolean; outside: boolean; panes: any[] }> {
     if (kind === "pane") {
-      const res = await g.herdr("pane.get", { pane_id: id }).catch((err) => {
+      const res = await g.rex("pane.get", { pane_id: id }).catch((err) => {
         if ((err as GatewayError)?.code === "pane_not_found") return null;
         throw err;
       });
@@ -145,7 +145,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       const pane = res.pane ?? res;
       return { gone: false, outside: !inScope(pane), panes: [pane] };
     }
-    const all = (await g.herdr("pane.list", {})).panes ?? [];
+    const all = (await g.rex("pane.list", {})).panes ?? [];
     const panes = all.filter((p: any) => (kind === "tab" ? p.tab_id : p.workspace_id) === id);
     return { gone: panes.length === 0, outside: !panes.every(inScope), panes };
   }
@@ -162,7 +162,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
     return null;
   }
 
-  // The panes of the target Herdr still shows after a close, read up to tries times
+  // The panes of the target Rex still shows after a close, read up to tries times
   // until none are left. null when the last read failed: nobody knows.
   async function remaining(kind: "pane" | "tab" | "workspace", id: string, paneIds: string[], tries: number): Promise<string[] | null> {
     let left: string[] | null = null;
@@ -170,13 +170,13 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       if (i) await Bun.sleep(closeTiming.ms);
       try {
         if (kind === "pane") {
-          const there = await g.herdr("pane.get", { pane_id: id }).then(() => true, (err) => {
+          const there = await g.rex("pane.get", { pane_id: id }).then(() => true, (err) => {
             if ((err as GatewayError)?.code === "pane_not_found") return false;
             throw err;
           });
           left = there ? [id] : [];
         } else {
-          const all = (await g.herdr("pane.list", {})).panes ?? [];
+          const all = (await g.rex("pane.list", {})).panes ?? [];
           left = all.filter((p: any) => (kind === "tab" ? p.tab_id : p.workspace_id) === id || paneIds.includes(p.pane_id)).map((p: any) => p.pane_id);
         }
       } catch {
@@ -188,7 +188,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
   }
 
   // A repeat of a close that already happened. A record still "closing" (its first call
-  // could not read Herdr back) is settled now that Herdr shows the target gone.
+  // could not read Rex back) is settled now that Rex shows the target gone.
   function alreadyClosed(kind: "pane" | "tab" | "workspace", id: string, rec: ClosedRecord, note?: string) {
     if (rec.status === "closing" && rec.kind === kind && rec.id === id) {
       g.state.recordClose({ ...rec, status: "closed" });
@@ -220,7 +220,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
 
   const ops: Record<string, Op> = {
     async list_workspaces() {
-      const [ws, tabs, panes] = await Promise.all([g.herdr("workspace.list", {}), g.herdr("tab.list", {}), g.herdr("pane.list", {})]);
+      const [ws, tabs, panes] = await Promise.all([g.rex("workspace.list", {}), g.rex("tab.list", {}), g.rex("pane.list", {})]);
       const visible = (panes.panes ?? []).filter(inScope);
       const workspaces = (ws.workspaces ?? [])
         .map((w: any) => ({
@@ -239,11 +239,11 @@ export function layoutOps(g: Gateway): Record<string, Op> {
             .filter((t: any) => t.panes.length > 0),
         }))
         .filter((w: any) => w.tabs.length > 0);
-      return { workspaces, ...unseen({ unavailable: [...new Set([ws, tabs, panes].flatMap((r: any) => r?.unavailable ?? []))] }) };
+      return { workspaces };
     },
 
     async create_workspace(params) {
-      const res = await g.herdr("workspace.create", {
+      const res = await g.rex("workspace.create", {
         cwd: g.cwdFrom(params),
         label: optStr(params, "label", LABEL_RE) ?? null,
         focus: optBool(params, "focus", false),
@@ -255,7 +255,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
     async create_tab(params) {
       const workspaceId = str(params, "workspace_id", TARGET_RE);
       const { visible } = await members("workspace", workspaceId);
-      const res = await g.herdr("tab.create", {
+      const res = await g.rex("tab.create", {
         workspace_id: workspaceId,
         cwd: g.cwdFrom(params, visible[0].foreground_cwd ?? visible[0].cwd),
         label: optStr(params, "label", LABEL_RE) ?? null,
@@ -271,39 +271,40 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       const label = optStr(params, "label", kind === "agent" ? AGENT_NAME_RE : LABEL_RE);
       if (kind === "pane") {
         await g.scopedPane(id);
-        const res = await g.herdr("pane.rename", label ? { pane_id: id, label } : { pane_id: id });
+        const res = await g.rex("pane.rename", label ? { pane_id: id, label } : { pane_id: id });
         return { pane: paneView(res.pane ?? { pane_id: id, label }) };
       }
       if (kind === "agent") {
         const agent = await g.scopedAgent(id);
-        const res = await g.herdr("agent.rename", label ? { target: agent.pane_id, name: label } : { target: agent.pane_id });
+        const res = await g.rex("agent.rename", label ? { target: agent.pane_id, name: label } : { target: agent.pane_id });
         return { agent: agentView(res.agent ?? { ...agent, name: label ?? null }) };
       }
       if (!label) throw new GatewayError("invalid_params", `a ${kind} label cannot be empty`);
       await members(kind, id);
-      if (kind === "tab") await g.herdr("tab.rename", { tab_id: id, label });
-      else await g.herdr("workspace.rename", { workspace_id: id, label });
+      if (kind === "tab") await g.rex("tab.rename", { tab_id: id, label });
+      else await g.rex("workspace.rename", { workspace_id: id, label });
       return { renamed: kind, id, label };
     },
 
-    // Brings something to the front in the Herdr window on the machine itself, and (raise,
-    // on unless false) the terminal app that hosts that window. A failed raise is reported,
-    // not an error: the pane is focused either way.
+    // Focuses it in Rex, has the Rex app on the machine itself show its session (app says
+    // whether it did: Remote Control must be on in the app), and (raise, on unless false)
+    // brings the app to the front. A failed show or raise is reported, not an error.
     async focus(params) {
       const kind = need(params, "kind", ["pane", "tab", "workspace", "agent"] as const);
       const id = str(params, "id", TARGET_RE);
+      let res: any;
       if (kind === "pane") {
         await g.scopedPane(id);
-        await g.herdr("pane.focus", { pane_id: id });
+        res = await g.rex("pane.focus", { pane_id: id });
       } else if (kind === "agent") {
         const agent = await g.scopedAgent(id);
-        await g.herdr("agent.focus", { target: agent.pane_id });
+        res = await g.rex("agent.focus", { target: agent.pane_id });
       } else {
         await members(kind, id);
-        await g.herdr(`${kind}.focus`, kind === "tab" ? { tab_id: id } : { workspace_id: id });
+        res = await g.rex(`${kind}.focus`, kind === "tab" ? { tab_id: id } : { workspace_id: id });
       }
       const raised = optBool(params, "raise", true) ? await g.raiser(g.cfg).catch((err) => ({ raised: false, reason: String(err?.message ?? err).slice(0, 200) })) : null;
-      return { focused: kind, id, ...(raised ? { terminal: raised } : {}) };
+      return { focused: kind, id, ...(res?.app ? { app: res.app } : {}), ...(raised ? { terminal: raised } : {}) };
     },
 
     async move_pane(params) {
@@ -322,7 +323,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       } else {
         destination = { type: "new_workspace", label };
       }
-      const res = await g.herdr("pane.move", { pane_id: pane.pane_id, destination, focus: false });
+      const res = await g.rex("pane.move", { pane_id: pane.pane_id, destination, focus: false });
       const result = res.move_result ?? res;
       const moved = result.pane;
       // A pane that changes workspace gets a new ID; keep the bridge's record pointing at it.
@@ -339,9 +340,9 @@ export function layoutOps(g: Gateway): Record<string, Op> {
     },
 
     // Closes exactly what the caller saw: the panes read first are read again just before
-    // the Herdr call and must still be the same terminals and agents, none of them working
+    // the Rex call and must still be the same terminals and agents, none of them working
     // (unless even_if_working, or the owner's click in the console). The result comes from
-    // Herdr afterwards, not from the call: closed once Herdr no longer shows the target,
+    // Rex afterwards, not from the call: closed once Rex no longer shows the target,
     // not_closed while it does, close_uncertain when it can't be read back. A repeat for a
     // target WorkDone already closed answers already_closed. Open work, leases and
     // results owed stay as they were: closing a pane settles nothing (owed_work).
@@ -384,20 +385,20 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       g.state.recordClose(rec);
       let sent: unknown = null;
       try {
-        if (kind === "pane") await g.herdr("pane.close", { pane_id: id });
-        else await g.herdr(`${kind}.close`, kind === "tab" ? { tab_id: id } : { workspace_id: id });
+        if (kind === "pane") await g.rex("pane.close", { pane_id: id });
+        else await g.rex(`${kind}.close`, kind === "tab" ? { tab_id: id } : { workspace_id: id });
       } catch (err) {
         sent = err;
       }
       const left = await remaining(kind, id, targets.map((t) => t.pane_id), sent && sendOutcome(sent) === "refused" ? 1 : closeTiming.tries);
-      const answered = sent ? `; Herdr answered ${(sent as GatewayError).code ?? "error"}: ${String((sent as Error).message ?? sent).slice(0, 200)}` : "";
+      const answered = sent ? `; Rex answered ${(sent as GatewayError).code ?? "error"}: ${String((sent as Error).message ?? sent).slice(0, 200)}` : "";
       if (left === null) {
         // The record stays "closing": a repeat that finds it gone answers already_closed.
-        throw new GatewayError("close_uncertain", `the close of ${kind} ${id} was sent, but Herdr could not be read back${answered}. Whether it closed is unknown: do not report it closed. Read list_panes once, or call close again (a target that is gone answers already_closed)`, { targets: targets.map(identity) });
+        throw new GatewayError("close_uncertain", `the close of ${kind} ${id} was sent, but Rex could not be read back${answered}. Whether it closed is unknown: do not report it closed. Read list_panes once, or call close again (a target that is gone answers already_closed)`, { targets: targets.map(identity) });
       }
       if (left.length) {
         g.state.dropClose(kind, id);
-        throw new GatewayError("not_closed", `${kind} ${id} is still open: Herdr shows ${left.join(", ")} after the close${answered}. Tell the owner it did not close`, { still_open: left, targets: targets.map(identity) });
+        throw new GatewayError("not_closed", `${kind} ${id} is still open: Rex shows ${left.join(", ")} after the close${answered}. Tell the owner it did not close`, { still_open: left, targets: targets.map(identity) });
       }
       g.state.recordClose({ ...rec, status: "closed" });
       g.state.forget(CREATED[kind], id);
@@ -418,7 +419,7 @@ export function layoutOps(g: Gateway): Record<string, Op> {
       if (gated && params.confirm !== true) {
         throw new GatewayError("needs_confirmation", `this input runs a ${gated}, which is the owner's call: ask them, then call again with confirm: true`);
       }
-      await g.herdr("pane.send_input", { pane_id: pane.pane_id, ...(text ? { text } : {}), ...(keys.length ? { keys } : {}) });
+      await g.rex("pane.send_input", { pane_id: pane.pane_id, ...(text ? { text } : {}), ...(keys.length ? { keys } : {}) });
       return { sent: true, pane_id: pane.pane_id };
     },
   };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { auditDetail, auditOutcome, wireDetails } from "../gateway/herdr-gateway.ts";
+import { auditDetail, auditOutcome, wireDetails } from "../gateway/workdone-gateway.ts";
 
 const before = "a".repeat(64);
 const next = "b".repeat(64);

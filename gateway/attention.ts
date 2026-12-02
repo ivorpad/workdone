@@ -1,5 +1,5 @@
 // What an agent needs from its owner, and the one-line excerpts that go into phone
-// notifications. Herdr's status says when a dialog is up (blocked); whether an agent
+// notifications. The status the CLI reports to Rex says when a dialog is up (blocked); whether an agent
 // that stopped is asking something comes from the end of its last answer. A wrong
 // guess only changes the wording of a notification, never whether one is sent.
 
@@ -139,7 +139,7 @@ export function dialogExcerpt(screen: string): string {
   return clip(picked.map((l) => clip(redact(l), 100, "start")).join(" / "), EXCERPT_CHARS + 40, "start");
 }
 
-// Startup dialogs a Herdr manifest can miss, so the agent reads as idle: Cursor's
+// Startup dialogs a CLI's own status report can miss, so the agent reads as idle: Cursor's
 // workspace trust prompt is one. Text typed into one answers it. The dialog sits at
 // the bottom of the screen and is still open while no input box has been drawn under
 // it. Callers check Cursor agents only: other agents draw other input boxes.

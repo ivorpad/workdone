@@ -1,12 +1,32 @@
 #!/bin/sh
 # Install or update the gateway on this machine (macOS or Linux). Never overwrites an
 # existing gateway.json. BUN=/path/to/bun picks the runtime; default ~/.bun/bin/bun.
+# The gateway drives this machine's Rex server with the rex CLI (~/.local/bin/rex).
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
-dest="$HOME/.local/libexec/herdr-chatgpt"
-conf="$HOME/.config/herdr-chatgpt/gateway.json"
+dest="$HOME/.local/libexec/workdone"
+conf="$HOME/.config/workdone/gateway.json"
 bun=${BUN:-$HOME/.bun/bin/bun}
 [ -x "$bun" ] || { echo "no bun at $bun; set BUN=/path/to/bun" >&2; exit 1; }
+[ -x "$HOME/.local/bin/rex" ] || command -v rex >/dev/null 2>&1 || echo "no rex CLI here: install Rex before the gateway can see any pane" >&2
+
+# A machine set up before WorkDone moved to Rex keeps its config and state under
+# herdr-chatgpt. They are copied, not moved, so the earlier gateway still has them to
+# roll back to; what the new one writes after the switch stays only here.
+old_conf="$HOME/.config/herdr-chatgpt"
+old_state="$HOME/.local/state/herdr-chatgpt"
+if [ ! -e "$conf" ] && [ -e "$old_conf/gateway.json" ]; then
+  install -d -m 700 "$(dirname "$conf")"
+  cp -Rp "$old_conf/." "$(dirname "$conf")/"
+  "$bun" -e '
+    const fs = await import("node:fs");
+    const p = process.argv[1];
+    const c = JSON.parse(fs.readFileSync(p, "utf8").replaceAll("herdr-chatgpt", "workdone"));
+    for (const k of ["herdr", "herdrCore", "herdrSocketPath", "hcSocketPath"]) delete c[k];
+    fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
+  ' "$conf"
+  echo "copied $old_conf to $(dirname "$conf") (paths now under workdone)"
+fi
 
 install -d -m 700 "$dest" "$(dirname "$conf")"
 # Replace the whole module set so a file removed from the repo does not linger.
@@ -14,7 +34,7 @@ rm -f "$dest"/*.ts
 for f in "$repo"/gateway/*.ts; do
   install -m 600 "$f" "$dest/$(basename "$f")"
 done
-install -m 700 "$repo/gateway/herdr-gateway-launcher.sh" "$dest/herdr-gateway-launcher.sh"
+install -m 700 "$repo/gateway/workdone-gateway-launcher.sh" "$dest/workdone-gateway-launcher.sh"
 printf '%s\n' "$bun" > "$dest/bun-path"
 chmod 600 "$dest/bun-path"
 
@@ -34,6 +54,11 @@ install -m 755 "$repo/scripts/hook.sh" "$HOME/.local/bin/workdone-hook"
 # The hook checks a flag file here before it starts anything.
 "$bun" -e 'const { loadConfig } = await import(process.argv[1]); const fs = await import("node:fs"); process.stdout.write(loadConfig(JSON.parse(fs.readFileSync(process.argv[2], "utf8"))).stateDir)' "$dest/config.ts" "$conf" > "$dest/state-dir.tmp" &&
   mv "$dest/state-dir.tmp" "$dest/state-dir" && chmod 600 "$dest/state-dir" || { rm -f "$dest/state-dir.tmp"; echo "could not read stateDir from $conf: workdone-hook stays idle" >&2; }
+state=$(cat "$dest/state-dir" 2>/dev/null || true)
+if [ "$state" = "$HOME/.local/state/workdone" ] && [ ! -e "$state" ] && [ -d "$old_state" ]; then
+  cp -Rp "$old_state" "$state"
+  echo "copied $old_state to $state"
+fi
 echo "installed gateway to $dest (bun: $bun), and workdone-tell, workdone-task and workdone-hook to ~/.local/bin"
 
 # Add the hooks to Claude Code's user settings, once, when Claude Code is set up here.

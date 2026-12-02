@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { loadConfig } from "../gateway/config.ts";
 import { hostOps } from "../gateway/host-ops.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-host-root-")));
-const outside = realpathSync(mkdtempSync(join(tmpdir(), "herdr-host-out-")));
-const state = mkdtempSync(join(tmpdir(), "herdr-host-state-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "workdone-host-root-")));
+const outside = realpathSync(mkdtempSync(join(tmpdir(), "workdone-host-out-")));
+const state = mkdtempSync(join(tmpdir(), "workdone-host-state-"));
 writeFileSync(join(outside, "secret.txt"), "nope");
 symlinkSync(outside, join(root, "escape"));
 writeFileSync(join(root, "hello.txt"), "hello\nworld\n");
@@ -22,7 +22,7 @@ describe("paths", () => {
     await expect(full.list_dir!({ path: join(root, "escape") })).rejects.toMatchObject({ code: "path_not_allowed" });
   });
   test("the gateway's state is refused even inside a root", async () => {
-    const own = realpathSync(mkdtempSync(join(tmpdir(), "herdr-host-own-")));
+    const own = realpathSync(mkdtempSync(join(tmpdir(), "workdone-host-own-")));
     const inside = join(own, "gw-state");
     mkdirSync(inside);
     writeFileSync(join(inside, "watch.json"), "{}");

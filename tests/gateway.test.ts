@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, paneInScope, withinRoots, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, paneInScope, withinRoots, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
-const state = mkdtempSync(join(tmpdir(), "herdr-gw-"));
+const state = mkdtempSync(join(tmpdir(), "workdone-gw-"));
 const cfg = loadConfig({
   allowedRoots: ["/srv/allowed"],
   repos: { app: { path: "/srv/allowed/app", tasks: { test: "bun test" } } },
@@ -20,7 +20,7 @@ const panes: Record<string, any> = {
 };
 
 const sent: Array<[string, any]> = [];
-const herdr: HerdrCall = async (method, params) => {
+const rex: RexCall = async (method, params) => {
   sent.push([method, params]);
   switch (method) {
     case "agent.list":
@@ -40,7 +40,7 @@ const herdr: HerdrCall = async (method, params) => {
       return {};
   }
 };
-const gw = new Gateway(cfg, herdr);
+const gw = new Gateway(cfg, rex);
 
 describe("scope", () => {
   test("prefix match respects path boundaries", () => {
@@ -59,7 +59,7 @@ describe("scope", () => {
     expect(() => loadConfig({ allowedRoots: ["/srv/allowed"], repos: { x: { path: "/etc" } } })).toThrow(/outside/);
   });
   test("without agentKinds, cursor is offered only where cursor-agent is installed", () => {
-    const bin = mkdtempSync(join(tmpdir(), "herdr-bin-"));
+    const bin = mkdtempSync(join(tmpdir(), "workdone-bin-"));
     writeFileSync(join(bin, "cursor-agent"), "#!/bin/sh\n");
     chmodSync(join(bin, "cursor-agent"), 0o755);
     expect(loadConfig({ allowedRoots: ["/srv/allowed"], extraPath: [bin] }).agentKinds).toContain("cursor");
@@ -76,7 +76,7 @@ describe("ops", () => {
   test("out-of-root agent reads as not found", async () => {
     await expect(gw.handle("read_agent", { target: "w2:p1" })).rejects.toMatchObject({ code: "agent_not_found" });
   });
-  test("flag-shaped targets are rejected before reaching herdr", async () => {
+  test("flag-shaped targets are rejected before reaching rex", async () => {
     const before = sent.length;
     await expect(gw.handle("get_agent", { target: "--all" })).rejects.toMatchObject({ code: "invalid_params" });
     expect(sent.length).toBe(before);

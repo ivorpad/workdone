@@ -152,14 +152,12 @@ describe("watch_poll and notify ops", () => {
   const CURSOR_ID = "5bada10f-7201-4b25-8616-ec95d6a71501";
 
   function setup(extra: Record<string, unknown> = {}) {
-    const state = mkdtempSync(join(tmpdir(), "herdr-watch-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-watch-"));
     const agents: any[] = [{ pane_id: "w1:p1", agent: "claude", agent_status: "idle", cwd: "/srv/allowed/app" }];
     const reads: string[] = [];
-    const reports: any[] = [];
     let onList = () => {};
     let screen: string | Error = "";
-    const herdr = async (method: string, params: any) => {
-      if (method === "pane.report_metadata") reports.push(params);
+    const rex = async (method: string, params: any) => {
       if (method === "agent.list") {
         onList();
         return { agents };
@@ -172,11 +170,11 @@ describe("watch_poll and notify ops", () => {
       if (method === "agent.get") return { agent: agents.find((a) => a.pane_id === params.target || a.name === params.target) };
       return {};
     };
-    const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], ...extra }), herdr);
+    const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], ...extra }), rex);
     const watch = (entries: Record<string, Partial<Watched>>) => writeFileSync(join(state, "watch.json"), JSON.stringify(entries));
     const saved = () => JSON.parse(readFileSync(join(state, "watch.json"), "utf8"));
     return {
-      gw, state, agents, reads, reports, watch, saved,
+      gw, state, agents, reads, watch, saved,
       setScreen: (s: string | Error) => void (screen = s),
       setOnList: (f: () => void) => void (onList = f),
     };
@@ -285,8 +283,8 @@ describe("watch_poll and notify ops", () => {
     agents[0].agent_status = "blocked";
     setScreen(screen("claude-ask-rule"));
     const pressed: string[] = [];
-    const herdr = gw.herdr;
-    (gw as any).herdr = async (method: string, params: any) => {
+    const rex = gw.rex;
+    (gw as any).rex = async (method: string, params: any) => {
       if (method === "agent.get") return { agent: agents[0] };
       if (method === "agent.send_keys") {
         pressed.push(...params.keys);
@@ -294,7 +292,7 @@ describe("watch_poll and notify ops", () => {
         setScreen(screen("claude-steer"));
         return {};
       }
-      return herdr(method, params);
+      return rex(method, params);
     };
     watch({ "w1:p1": { name: "fixer", cwd: "/srv/allowed/app", since: new Date().toISOString(), last_status: "working", managed: true, busy: true } });
     expect(await gw.handle("watch_poll", {})).toEqual({ messages: [], remaining: 1 });
@@ -382,16 +380,6 @@ describe("watch_poll and notify ops", () => {
     watch({ "w1:p1": { name: "fixer", cwd: "/srv/allowed/app", since: new Date().toISOString(), last_status: "working", managed: true, busy: true } });
     expect(await gw.handle("watch_poll", {})).toMatchObject({ messages: ["fixer in app left the allowed roots, so WorkDone stopped watching it"], remaining: 0 });
   });
-  test("a managed agent that is gone loses its sidebar token; a finished turn watch never had one", async () => {
-    const { gw, agents, reports, watch } = setup();
-    watch({ "w1:p1": { name: "fixer", cwd: null, since: new Date(Date.now() - 60_000).toISOString(), last_status: "working" } });
-    await gw.handle("watch_poll", {});
-    expect(reports).toEqual([]);
-    agents.length = 0;
-    watch({ "w1:p1": { name: "fixer", cwd: null, since: new Date().toISOString(), last_status: "idle", managed: true } });
-    await gw.handle("watch_poll", {});
-    expect(reports).toMatchObject([{ pane_id: "w1:p1", source: "workdone", tokens: { workdone: null, workdone_note: null } }]);
-  });
   // Writes that land while a poll runs, between its read of the watch list and its write.
   const info = { name: "fixer", cwd: null, kind: "claude" };
   test("a prompt sent while a poll runs keeps its turn", async () => {
@@ -444,20 +432,20 @@ for (let i = 0; i < 20; i++) new StateStore(${JSON.stringify(state)}).manage(pro
     agents.length = 0;
     // A process whose command line names cursor-agent, started by this test process,
     // which plays the pane's shell.
-    const bin = mkdtempSync(join(tmpdir(), "herdr-bg-"));
+    const bin = mkdtempSync(join(tmpdir(), "workdone-bg-"));
     symlinkSync("/bin/sleep", join(bin, "cursor-agent"));
     const job = Bun.spawn([join(bin, "cursor-agent"), "30"]);
     const shell = { pane_id: "w1:p1", cwd: "/srv/allowed/app" };
-    const herdr = gw.herdr;
-    (gw as any).herdr = async (method: string, params: any) =>
+    const rex = gw.rex;
+    (gw as any).rex = async (method: string, params: any) =>
       method === "pane.get" ? { pane: shell }
       : method === "pane.list" ? { panes: [shell] }
       : method === "pane.process_info" ? { process_info: { shell_pid: process.pid } }
-      : herdr(method, params);
+      : rex(method, params);
     watch({ "w1:p1": { name: "worker", cwd: "/srv/allowed/app", since: new Date().toISOString(), last_status: "working", managed: true, busy: true, kind: "cursor" } });
     try {
       expect(await gw.handle("watch_poll", {})).toMatchObject({
-        messages: [`worker in app is running in the background of its pane (pid ${job.pid}), out of Herdr's sight and unable to take input; fg in that shell brings it back`],
+        messages: [`worker in app is running in the background of its pane (pid ${job.pid}), out of Rex's sight and unable to take input; fg in that shell brings it back`],
         remaining: 1,
       });
       expect(await gw.handle("watch_poll", {})).toEqual({ messages: [], remaining: 1 });
@@ -479,7 +467,7 @@ for (let i = 0; i < 20; i++) new StateStore(${JSON.stringify(state)}).manage(pro
     expect(await gw.handle("watch_poll", {})).toMatchObject({ messages: ["worker in app is gone (pane closed or agent exited)"], remaining: 0 });
   });
   test("notify runs notifyCommand with the message as the last argument", async () => {
-    const out = join(mkdtempSync(join(tmpdir(), "herdr-notify-")), "sent.txt");
+    const out = join(mkdtempSync(join(tmpdir(), "workdone-notify-")), "sent.txt");
     const script = join(tmpdir(), `fake-notify-${process.pid}.sh`);
     writeFileSync(script, `#!/bin/sh\nprintf '%s|%s' "$1" "$2" > '${out}'\n`);
     chmodSync(script, 0o755);

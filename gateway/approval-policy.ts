@@ -10,7 +10,7 @@ export function validateApprovalRequest(cfg: GatewayConfig, agent: any, mode: un
   if (!cfg.leases) throw new GatewayError("needs_lease", "approval policy requires this conversation's live lease");
   if (typeof mode !== "string" || !["ask", "permissions", "all_permissions", "default"].includes(mode)) throw new GatewayError("invalid_params", "mode must be ask, permissions, all_permissions or default");
   if (mode !== "ask" && mode !== "default" && !cfg.autoApprove) throw new GatewayError("capability_disabled", "automatic menu approval is disabled on this machine");
-  if (mode === "all_permissions" && !sessionOf(agent)) throw new GatewayError("session_required", "all_permissions requires a stable agent session ID from Herdr; use manual approval for this agent until session detection is available");
+  if (mode === "all_permissions" && !sessionOf(agent)) throw new GatewayError("session_required", "all_permissions requires a stable agent session ID (from the WorkDone hook, or Claude Code's or Cursor's own session record); use manual approval for this agent until session detection is available");
   const seconds = ttl === undefined ? 86400 : ttl;
   if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 60 || seconds > 86400) throw new GatewayError("invalid_params", "ttl_seconds must be 60-86400");
   return seconds;

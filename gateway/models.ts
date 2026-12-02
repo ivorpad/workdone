@@ -1,6 +1,6 @@
 // The models each agent CLI can start. ChatGPT names three things: the CLI (kind), the
 // model family ("opus", "sol", "grok") and the effort. The gateway turns them into the
-// Herdr kind and the CLI's model and effort args. scripts/agent-models.ts writes the list,
+// agent kind and the CLI's model and effort args. scripts/agent-models.ts writes the list,
 // one family per model line and only its newest version, nested by CLI:
 //   {"claude": {"opus": {"model": "claude-opus-5-5", "args": [...], "efforts": [...], "effort": "high", "default": true}}}
 

@@ -1,9 +1,10 @@
 // An agent's last answer as clean text, read from its transcript instead of scraped
-// from the terminal. Herdr reports the session ID of each Claude and Cursor agent.
+// from the terminal. The session of each Claude and Cursor agent comes from the WorkDone
+// hook's hello or the CLI's own records (agent-sessions.ts).
 // Claude Code writes <root>/<project-slug>/<session-id>.jsonl under a transcript root;
 // the Cursor CLI writes <root>/<project-slug>/agent-transcripts/<id>/<id>.jsonl under
 // ~/.cursor/projects. Codex, opencode and pi are found from the pane (pi also by the
-// session path Herdr reports): Codex rollouts under ~/.codex/sessions, opencode's
+// session path its hook reports): Codex rollouts under ~/.codex/sessions, opencode's
 // sqlite database, pi's session files under ~/.pi/agent/sessions. None of these stores
 // is scanned whole: they are history, and a gateway process lives for one call.
 
@@ -11,7 +12,7 @@ import { Database } from "bun:sqlite";
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { indexedCodexThreads } from "./codex-index.ts";
-import type { GatewayConfig, HerdrCall } from "./config.ts";
+import type { GatewayConfig, RexCall } from "./config.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FINAL_STOPS = new Set(["end_turn", "stop_sequence", "max_tokens"]);
@@ -317,7 +318,7 @@ export function pickTurn(turns: TurnRecord[], maxChars: number): Turn | null {
 
 // ---------- Codex ----------
 
-// Herdr reports no session for Codex (its hook is not wired, and Codex's shared app-server
+// No session is known for Codex (its hook is not wired, and Codex's shared app-server
 // daemon hides it anyway), and ~/.codex/sessions is history that is never scanned: it
 // holds hundreds of rollouts. The pane's rollout comes from the pane itself, by the
 // first rule that answers:
@@ -446,8 +447,8 @@ export function codexRollouts(roots: string[], cwd: string, opts: { since?: numb
 const CODEX_PROC_RE = /(^|\/)codex(-[a-z0-9_.-]+)?$/i;
 
 // The pids of the pane's foreground processes that are Codex.
-async function codexPids(herdr: HerdrCall, paneId: string): Promise<number[]> {
-  const info = (await herdr("pane.process_info", { pane_id: paneId }).catch(() => null))?.process_info;
+async function codexPids(rex: RexCall, paneId: string): Promise<number[]> {
+  const info = (await rex("pane.process_info", { pane_id: paneId }).catch(() => null))?.process_info;
   const procs: any[] = Array.isArray(info?.foreground_processes) ? info.foreground_processes : [];
   return procs
     .filter((p) => typeof p?.pid === "number" && [p.name, p.argv0, p.argv?.[0]].some((v) => typeof v === "string" && CODEX_PROC_RE.test(v)))
@@ -499,7 +500,7 @@ function rememberRollout(stateDir: string | undefined, paneId: string | undefine
 }
 
 export interface CodexLookup {
-  herdr?: HerdrCall;
+  rex?: RexCall;
   // When the agent started (ISO), from the gateway's watch record: bounds the cwd rule.
   since?: string | null;
   // Skip the cached answer: the caller found it was not this pane's thread.
@@ -520,8 +521,8 @@ export async function resolveCodexRollout(cfg: Sources, agent: any, opts: CodexL
     found = { path: t.path, id: t.id, match: "index" };
     break;
   }
-  if (!found && opts.herdr && paneId) {
-    for (const pid of await codexPids(opts.herdr, paneId)) {
+  if (!found && opts.rex && paneId) {
+    for (const pid of await codexPids(opts.rex, paneId)) {
       const path = openRollouts(pid, cfg.codexSessionRoots)[0];
       if (path) {
         found = { path, id: rolloutMeta(path)?.id ?? null, match: "pid" };
@@ -626,7 +627,7 @@ export function findCodexReply(entries: any[], maxChars: number): Turn | null {
 // opencode keeps every session in one sqlite database: session(directory, parent_id,
 // time_updated), message(data: role, time, finish, error), part(data: type, text).
 // The pane's session is the newest top-level one for its cwd (subagents have a parent),
-// or the ses_… id when Herdr reports one.
+// or the ses_… id when its hook reports one.
 const OPENCODE_ID_RE = /^ses_[A-Za-z0-9]+$/;
 const OPENCODE_MESSAGES = 400;
 
@@ -753,7 +754,7 @@ export function findOpencodeReply(messages: OpencodeMessage[], maxChars: number)
 // ---------- pi ----------
 
 // pi writes <root>/<slug>/<ISO ts>_<id>.jsonl, the slug being the cwd without its leading
-// "/", every "/" (and "\\", ":") turned into "-", wrapped in "--". Herdr reports the file
+// "/", every "/" (and "\\", ":") turned into "-", wrapped in "--". its hook reports the file
 // itself as a path session; trust it only under a configured root.
 export function piSlug(cwd: string): string {
   return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;

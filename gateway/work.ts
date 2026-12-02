@@ -40,8 +40,8 @@ export interface Work {
 export const WORK_ID_RE = /^wk_[a-f0-9]{16}$/;
 export const WORK_OPS = new Set<string>(["spawn_agent", "start_agent", "prompt_agent", "steer_agent"]);
 export const NO_TITLE = "no task prompt yet";
-// A pane ID as Herdr writes it (w3T:pJR), as opposed to an agent name.
-const PANE_RE = /^[A-Za-z0-9]+:[A-Za-z0-9]+$/;
+// A pane ID (Rex's block:01a2…), as opposed to an agent name, which has no colon.
+const PANE_RE = /^[A-Za-z0-9]+:[A-Za-z0-9-]+$/;
 
 const newId = () => `wk_${randomBytes(8).toString("hex")}`;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -78,7 +78,7 @@ function taskParam(v: unknown): { objective: string; id: string } | null {
 // After a ChatGPT call to spawn_agent, start_agent, prompt_agent or steer_agent went
 // through (Gateway.request only: the console opens none, and spawn's own first prompt
 // is not a second piece of work). Opens work for the pane, or joins the open one, and
-// adds work_id to the result. agent: Herdr's agent for a prompt or steer target.
+// adds work_id to the result. agent: Rex's agent for a prompt or steer target.
 // Watches stay as the op left them: a prompt's turn watch reports this turn's end to
 // workTurn; the work record, not a watch, is what keeps it owed.
 export function trackWork(g: Gateway, op: string, params: Params, result: any, lease: string | null, agent: any): void {
@@ -149,7 +149,7 @@ export function workOps(g: Gateway): Record<string, Op> {
       const note = optStr(params, "note")?.trim().slice(0, 500);
       const fromConsole = params.origin === "console";
       // Before the transaction: requireLive takes the state lock itself, and a name is
-      // looked up in Herdr. A name Herdr no longer knows is looked up in the records.
+      // looked up in Rex. A name Rex no longer knows is looked up in the records.
       const lease = fromConsole ? null : g.leases.requireLive(params);
       const named = target && !PANE_RE.test(target) ? ((await g.scopedAgent(target).catch(() => null))?.pane_id as string | undefined) : undefined;
       const now = new Date();

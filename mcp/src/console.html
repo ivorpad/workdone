@@ -350,7 +350,7 @@ function renderDetail() {
     '<div class="field"><label for="send">Message to ' + esc(label(a)) + " (" + esc(a.pane_id) + ')</label><textarea id="send" data-draft="' + esc(k) + ':send"' + (canSend ? "" : " disabled") + ">" + esc(d.send || "") + '</textarea><div class="row-acts"><button type="button" class="btn primary" id="send-btn" data-send="' + esc(k) + '"' + (canSend ? "" : " disabled") + ">" + sendLabel + " to " + esc(a.pane_id) + '</button>' +
     (canNudge ? '<button type="button" class="btn" data-nudge="' + esc(k) + '">Send the one nudge</button>' : "") + '</div><div class="hint">' + esc(hint) + "</div></div>" +
     '<div class="field"><label for="note">Note for the chat (about this agent)</label><textarea id="note" data-draft="' + esc(k) + ':note">' + esc(d.note || "") + '</textarea><div class="row-acts"><button type="button" class="btn" data-note="' + esc(k) + '">Leave note</button></div><div class="hint" id="note-result">Goes to the chat that holds this agent. It says below whether anything can deliver it.</div></div>' +
-    '<div class="row-acts"><button type="button" class="btn" data-focus="' + esc(k) + '"' + (reachable ? '' : ' disabled') + '>Focus pane in Herdr</button><button type="button" class="btn danger" data-close="' + esc(k) + '"' + (reachable ? '' : ' disabled') + '>' + (armedClose[k] ? "Click again to close" : "Close pane") + "</button></div>";
+    '<div class="row-acts"><button type="button" class="btn" data-focus="' + esc(k) + '"' + (reachable ? '' : ' disabled') + '>Focus pane in Rex</button><button type="button" class="btn danger" data-close="' + esc(k) + '"' + (reachable ? '' : ' disabled') + '>' + (armedClose[k] ? "Click again to close" : "Close pane") + "</button></div>";
   if (!reachable) { $("note").disabled = true; box.querySelector("[data-note]").disabled = true; }
   renderReply(a);
 }
@@ -433,7 +433,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (d.dismiss) { const x = JSON.parse(d.dismiss); await act({ action: "dismiss", machine: x.m, target: x.p, ...(x.i ? { id: x.i } : {}) }, () => toast("Dismissed.")); return; }
-  if (d.focus) { const [m, p] = split(d.focus); await act({ action: "focus", machine: m, target: p }, () => toast("Focused in Herdr on " + m + ".")); return; }
+  if (d.focus) { const [m, p] = split(d.focus); await act({ action: "focus", machine: m, target: p }, () => toast("Focused in Rex on " + m + ".")); return; }
   if (d.send) {
     const [m, p] = split(d.send); const a = agents().find((x) => x.machine === m && x.pane_id === p); const text = ($("send") || {}).value || "";
     if (!text.trim()) return toast("Write the message first.", true);

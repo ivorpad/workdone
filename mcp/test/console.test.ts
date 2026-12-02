@@ -139,9 +139,9 @@ describe("console snapshot path", () => {
     expect(t.calls.some((c) => c[1] === "console_snapshot")).toBe(false);
   });
   test("a snapshot that fails for another reason is the machine being down, not a reason to fall back", async () => {
-    const t = setup({ calls: (op) => (op === "console_snapshot" ? { ok: false, error: { code: "herdr_unavailable", message: "herdr down" } } : undefined) });
+    const t = setup({ calls: (op) => (op === "console_snapshot" ? { ok: false, error: { code: "rex_unavailable", message: "no Rex server is running" } } : undefined) });
     const body: any = await (await t.req("/api/state")).json();
-    expect(body.machines.mac).toMatchObject({ ok: false, error: { code: "herdr_unavailable" } });
+    expect(body.machines.mac).toMatchObject({ ok: false, error: { code: "rex_unavailable" } });
     expect(t.calls.map((c) => c[1])).toEqual(["console_snapshot"]);
   });
 });
@@ -286,7 +286,7 @@ describe("console state", () => {
     expect(after.machines.mac.observed_at).toBe(before.machines.mac.observed_at);
     expect(after.needs.map((n: any) => n.kind)).toEqual(["machine"]);
   });
-  test("keeps partial errors and owed work for agents no longer in Herdr", async () => {
+  test("keeps partial errors and owed work for agents no longer in Rex", async () => {
     const owed = { items: [{ pane_id: "w2:p1", agent: "research", kind: "claude", status: "gone", state: "gone", work: { id: "wk_0123456789abcdef", title: "Compare designs" }, last_result: { summary: "Comparison ready" } }] };
     const t = setup({ calls: (op) => op === "console_snapshot" ? { ok: true, result: { agents: [], owed, errors: { coord: { code: "read_failed", message: "Could not read objectives" } } } } : undefined });
     const body: any = await (await t.req("/api/state")).json();

@@ -8,7 +8,7 @@ import { TOOLS, buildServer } from "../mcp/src/tools.ts";
 
 const root = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
-const skill = read("plugin/herdr-remote/skills/herdr-remote/SKILL.md");
+const skill = read("plugin/workdone/skills/workdone/SKILL.md");
 const eventsSkill = read("plugin/workdone-events/skills/workdone-events/SKILL.md");
 
 test("reply: true is an opt-in input on every tool that starts or prompts a turn", () => {
@@ -72,7 +72,7 @@ test("plugin versions moved with the new tool and payload", () => {
     const version = JSON.parse(read(path)).version as string;
     expect(Bun.semver.order(version, min)).toBeGreaterThanOrEqual(0);
   };
-  atLeast("plugin/herdr-remote/.codex-plugin/plugin.json", "0.12.0");
+  atLeast("plugin/workdone/.codex-plugin/plugin.json", "0.12.0");
   atLeast("plugin/workdone-events/.codex-plugin/plugin.json", "0.3.0");
 });
 

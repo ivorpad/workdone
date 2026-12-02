@@ -2,10 +2,10 @@
 # Prepare a Linux machine to be a WorkDone machine. Runs ON the machine, as the
 # user the agents will run as (not root), with passwordless sudo. Safe to rerun.
 #
-# Installs Bun at ~/.bun/bin/bun and Tailscale, creates the work root, and adds a
-# systemd user unit that keeps the Herdr server running across reboots and stops.
-# It does not install Herdr itself (copy the binary, then rerun this, see SKILL.md) and does
-# not join the tailnet (that needs a login link a human approves).
+# Installs Bun at ~/.bun/bin/bun and Tailscale, creates the work root, and checks that
+# this user's Rex server answers. It does not install Rex (`rex server install ssh://HOST`
+# from the Mac does, see SKILL.md) and does not join the tailnet (that needs a login link
+# a human approves).
 #
 # usage: sh linux-prep.sh ROOT [TAILNET_HOSTNAME]
 #   ROOT              work root to create, e.g. /data/workspace or ~/src
@@ -41,7 +41,7 @@ test -r /etc/ssh/ssh_host_ed25519_key.pub || echo "warning: no readable /etc/ssh
 install -d -m 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
 
 say "claude code first-run dialogs"
-# Agents start in Herdr panes that nobody watches. Without these, Claude Code stops on
+# Agents start in Rex panes that nobody watches. Without these, Claude Code stops on
 # its login picker, the Bypass Permissions warning, or the fullscreen-renderer offer.
 "$HOME/.bun/bin/bun" -e '
 const fs = require("fs"), h = process.env.HOME;
@@ -54,35 +54,18 @@ merge(h + "/.claude.json", { hasCompletedOnboarding: true });
 merge(h + "/.claude/settings.json", { skipDangerousModePermissionPrompt: true, tui: "fullscreen" });
 console.log("ok");'
 
-say "herdr service"
-herdr=$HOME/.local/bin/herdr
-[ -x "$herdr" ] || echo "warning: no Herdr at $herdr yet; copy it before the service can start" >&2
-unit=$HOME/.config/systemd/user/herdr.service
-mkdir -p "$(dirname "$unit")"
-cat > "$unit" <<'EOF'
-[Unit]
-Description=Herdr server (WorkDone)
-
-[Service]
-# A login shell, so panes get the profile's PATH and env (instabox Vault tokens
-# live in /run/instabox/vault/env and only login shells source them; wait for it).
-# The loop breaks at once off instabox, else waits up to 60 s for the Vault file.
-ExecStart=/bin/bash -lc "for i in $(seq 60); do [ ! -d /run/instabox ] || [ -r /run/instabox/vault/env ] && break; sleep 1; done; exec %h/.local/bin/herdr server"
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
-sudo loginctl enable-linger "$(id -un)" 2>/dev/null || echo "warning: could not enable linger; the server stops when the last session ends" >&2
-# A fresh ssh session may have no user bus until linger has started it.
+say "rex server"
+# The gateway runs rex with --autostart=false: the server must already be running as this user.
+rex=$HOME/.local/bin/rex
+# A fresh ssh session may have no XDG_RUNTIME_DIR, where a systemd user socket lives.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-systemctl --user daemon-reload || echo "warning: no systemd user bus yet; rerun this script" >&2
-if [ -x "$herdr" ]; then
-  systemctl --user enable --now herdr.service >/dev/null 2>&1
-  sleep 3
-  systemctl --user is-active herdr.service
-  test -S "$HOME/.config/herdr/herdr.sock" && echo "socket ok" || echo "warning: no Herdr socket yet" >&2
+if [ ! -x "$rex" ]; then
+  echo "warning: no Rex at $rex yet; run rex server install ssh://HOST from the Mac, then rerun this" >&2
+elif "$rex" --autostart=false ls >/dev/null 2>&1; then
+  "$rex" version 2>/dev/null | head -1
+  echo "rex server ok"
+else
+  echo "warning: no Rex server answers for $(id -un); run rex server install ssh://HOST from the Mac" >&2
 fi
 
 if [ -n "$ts_name" ]; then

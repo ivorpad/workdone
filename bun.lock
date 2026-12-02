@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "herdr-chatgpt-bridge",
+      "name": "workdone",
       "devDependencies": {
         "@types/bun": "^1.4.2",
         "typescript": "5",

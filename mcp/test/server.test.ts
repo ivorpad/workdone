@@ -165,7 +165,7 @@ describe("2026-07-28", () => {
     const client = await modernClient();
     expect(client.getProtocolEra()).toBe("modern");
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
-    expect(client.getServerVersion()?.name).toBe("herdr-remote");
+    expect(client.getServerVersion()?.name).toBe("workdone");
     expect(client.getInstructions()).toContain("claim_agents");
     // Without it a chat that is offered no subscribe action looks for a WorkDone tool.
     expect(client.getInstructions()).toMatch(/only in a Work chat.*no tool to subscribe.*never moves a subscription/);
@@ -218,7 +218,7 @@ describe("agent event authorization", () => {
       requests.push([machine, op, params]);
       if (agent === "live") return { ok: true, result: { pane_id: params.target } };
       if (agent === "gone") return { ok: false, error: { code: "agent_not_found", message: "agent not found" } };
-      if (agent === "down") return { ok: false, error: { code: "herdr_unavailable", message: "down" } };
+      if (agent === "down") return { ok: false, error: { code: "rex_unavailable", message: "down" } };
       return { ok: false, error: { code: "invalid_params", message: "bad" } };
     };
     const auth = { allowedMachines: async () => allowed ? ["test"] : [], isAuthorized: async () => allowed } as any;

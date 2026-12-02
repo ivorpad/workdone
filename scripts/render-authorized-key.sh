@@ -9,4 +9,4 @@ case $launcher in /*) ;; *) echo "launcher path must be absolute" >&2; exit 2 ;;
 case $launcher in *'"'*|*' '*) echo "launcher path must not contain quotes or spaces" >&2; exit 2 ;; esac
 set -- $(cat "$pub")
 [ "$1" = ssh-ed25519 ] || { echo "expected an ssh-ed25519 public key" >&2; exit 2; }
-printf 'from="%s",restrict,command="%s" %s %s %s\n' "$ip" "$launcher" "$1" "$2" "${3:-herdr-chatgpt-ovh}"
+printf 'from="%s",restrict,command="%s" %s %s %s\n' "$ip" "$launcher" "$1" "$2" "${3:-workdone-ovh}"

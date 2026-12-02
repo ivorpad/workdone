@@ -11,17 +11,15 @@
 import { menuExcerpt } from "./attention.ts";
 import { createHash } from "node:crypto";
 import { approvalPolicy, setApprovalPolicy, validateApprovalRequest } from "./approval-policy.ts";
-import { GatewayError, TARGET_RE, paneInScope, type GatewayConfig, type HerdrCall } from "./config.ts";
+import { GatewayError, TARGET_RE, paneInScope, type GatewayConfig, type RexCall } from "./config.ts";
 import { gatedBy } from "./gated.ts";
 import { APPROVE_RE, parseDialog, answerKeys, goAhead, isPermissionDialog, type Dialog, type GoAheadKind } from "./dialog.ts";
-import { showApproved, showWatched } from "./sidebar.ts";
 import type { Gateway } from "./gateway.ts";
 import { str, type Op } from "./params.ts";
 import { StateStore } from "./state.ts";
 import { lastLines, resultView, textOf } from "./views.ts";
 import { dispatchSlice, INTENT, sendOutcome } from "./coord-ops.ts";
 import { markSend, PROVENANCE, unstamp, type Provenance } from "./hooks.ts";
-import { isHcId } from "./hc-records.ts";
 
 // Pauses between keys, around typed text, and before reading the result. Tests set them to 0.
 export const timing = { key: 250, text: 450, settle: 1500 };
@@ -59,69 +57,64 @@ export const dialogId = (d: Dialog): string => {
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ").trim();
 
 // With its escapes: parseDialog strips them itself, after reading the colour that marks
-// opencode's armed button. Herdr's strip_ansi flag alone returns none; format does.
-export async function menuScreen(herdr: HerdrCall, paneId: string): Promise<string> {
-  return textOf(await herdr("agent.read", { target: paneId, source: "visible", lines: 240, format: "ansi", strip_ansi: false }));
+// opencode's armed button.
+export async function menuScreen(rex: RexCall, paneId: string): Promise<string> {
+  return textOf(await rex("agent.read", { target: paneId, source: "visible", lines: 240, format: "ansi", strip_ansi: false }));
 }
 
-// Letters go as Herdr keys too: Cursor's approval menus ignore a letter typed as text.
-async function press(herdr: HerdrCall, paneId: string, keys: string[]) {
+// Letters go as key presses too: Cursor's approval menus ignore a letter typed as text.
+async function press(rex: RexCall, paneId: string, keys: string[]) {
   for (const k of keys) {
-    await herdr("agent.send_keys", { target: paneId, keys: [k] });
+    await rex("agent.send_keys", { target: paneId, keys: [k] });
     await Bun.sleep(timing.key);
   }
 }
 
-async function type(herdr: HerdrCall, paneId: string, text: string) {
+async function type(rex: RexCall, paneId: string, text: string) {
   await Bun.sleep(timing.text);
-  // The native app's terminals take text only with its Enter, in one step (herdr-core.ts).
-  if (text && isHcId(paneId)) {
-    await herdr("pane.send_input", { pane_id: paneId, text, keys: ["enter"] });
-    return;
-  }
   if (text) {
-    await herdr("pane.send_input", { pane_id: paneId, text });
+    await rex("pane.send_input", { pane_id: paneId, text });
     await Bun.sleep(timing.text);
   }
-  await press(herdr, paneId, ["enter"]);
+  await press(rex, paneId, ["enter"]);
 }
 
-async function after(herdr: HerdrCall, paneId: string) {
+async function after(rex: RexCall, paneId: string) {
   await Bun.sleep(timing.settle);
-  let now = await menuScreen(herdr, paneId);
+  let now = await menuScreen(rex, paneId);
   // Cursor draws "⏳ Trusting workspace..." under the menu it just answered and keeps
   // the menu up for several seconds on a slow machine. Wait that out, up to 15 s.
   for (let i = 0; i < 15 && busy(parseDialog(now)); i++) {
     await Bun.sleep(timing.settle ? 1000 : 0);
-    now = await menuScreen(herdr, paneId);
+    now = await menuScreen(rex, paneId);
   }
   // An answer can end the agent (Quit, No, exit).
-  const agent = (await herdr("agent.get", { target: paneId }).catch(() => null))?.agent;
+  const agent = (await rex("agent.get", { target: paneId }).catch(() => null))?.agent;
   const next = parseDialog(now);
   return { status: agent?.agent_status ?? null, dialog: next ? dialogView(next) : null, ...(next ? {} : { screen_tail: lastLines(now, 12) }) };
 }
 
 // Presses the keys for options chosen in d, types text for an option that opens a
 // field, and reads the result. The caller checked the choice against d.
-async function answerMenu(herdr: HerdrCall, paneId: string, d: Dialog, chosen: number[], text?: string) {
+async function answerMenu(rex: RexCall, paneId: string, d: Dialog, chosen: number[], text?: string) {
   const first = d.options[chosen[0]! - 1]!;
   if (!d.multi && !d.keys[chosen[0]! - 1]?.length) throw new GatewayError("unsupported_menu_keys", "WorkDone cannot determine this menu's selected option safely; read the live menu or answer it in the terminal");
   const keys = answerKeys(d, chosen);
   if (!keys?.length) throw new GatewayError("unsupported_menu_keys", "WorkDone cannot determine this menu's selected option safely; read the live menu or answer it in the terminal");
-  await press(herdr, paneId, keys);
+  await press(rex, paneId, keys);
   // A digit picks the option in most menus, but only moves the cursor in some (Codex's
   // folder trust). Still the same menu, with the cursor on the choice: confirm it.
   // Another menu, like Claude's next question, never gets this enter.
   if (d.style === "numbered" && !d.multi && !first.free_text) {
     await Bun.sleep(timing.text);
-    const still = parseDialog(await menuScreen(herdr, paneId));
+    const still = parseDialog(await menuScreen(rex, paneId));
     const same = still && dialogId(still) === dialogId(d);
-    if (same && still.options[first.n - 1]!.current) await press(herdr, paneId, ["enter"]);
+    if (same && still.options[first.n - 1]!.current) await press(rex, paneId, ["enter"]);
   }
-  if (text) await type(herdr, paneId, text);
+  if (text) await type(rex, paneId, text);
   // Cursor's "tell the agent what to do instead" field waits for enter; empty skips.
-  else if (first?.free_text && d.style === "hinted") await type(herdr, paneId, "");
-  return await after(herdr, paneId);
+  else if (first?.free_text && d.style === "hinted") await type(rex, paneId, "");
+  return await after(rex, paneId);
 }
 
 export interface Approval {
@@ -135,9 +128,9 @@ export interface Approval {
 // did not go away, or after five. A menu still up after its keys is not approved, so
 // the owner hears of it. waitMs is how long to wait for another process that is
 // answering the same pane; busy when it still is. kinds limits which go-aheads to give.
-// Each one goes into the audit log, and the last one into Herdr's sidebar for a minute.
+// Each one goes into the audit log, and the last one into Rex's sidebar for a minute.
 export async function approveMenus(
-  cfg: GatewayConfig, herdr: HerdrCall, paneId: string, via: string, opts: { waitMs: number; kinds?: GoAheadKind[] },
+  cfg: GatewayConfig, rex: RexCall, paneId: string, via: string, opts: { waitMs: number; kinds?: GoAheadKind[] },
 ): Promise<{ approved: Approval[]; status: string | null; busy?: boolean }> {
   const none = { approved: [], status: null };
   if (!cfg.autoApprove) return none;
@@ -145,11 +138,11 @@ export async function approveMenus(
   const res = await store.withPane(paneId, opts.waitMs, async () => {
     const approved: Approval[] = [];
     let status: string | null = null;
-    let screen = await menuScreen(herdr, paneId);
+    let screen = await menuScreen(rex, paneId);
     for (let i = 0; i < 5; i++) {
       const d = parseDialog(screen);
       if (!d || busy(d)) break;
-      const agent = (await herdr("agent.get", { target: paneId }).catch(() => null))?.agent;
+      const agent = (await rex("agent.get", { target: paneId }).catch(() => null))?.agent;
       if (!agent || !paneInScope(agent, cfg.allowedRoots)) break;
       // A saved policy cannot authorize a restarted or transferred agent.
       const policy = approvalPolicy(store, paneId, agent);
@@ -157,18 +150,17 @@ export async function approveMenus(
       const go = goAhead(d, { includeGated: policy?.mode === "all_permissions" });
       if (!go || (opts.kinds && !opts.kinds.includes(go.kind))) break;
       const a: Approval = { kind: go.kind, option: d.options[go.option - 1]!.label, menu: menuExcerpt(d) };
-      const res = await answerMenu(herdr, paneId, d, [go.option]);
+      const res = await answerMenu(rex, paneId, d, [go.option]);
       const took = !res.dialog || res.dialog.dialog_id !== dialogId(d);
       store.audit({ op: "auto_approve", ok: took, via, policy: policy?.mode ?? "default", args: { target: paneId, kind: a.kind, option: a.option, menu: d.text.slice(0, 1000) } });
       if (!took) break;
       approved.push(a);
       status = res.status;
       if (!res.dialog) break;
-      screen = await menuScreen(herdr, paneId);
+      screen = await menuScreen(rex, paneId);
     }
     return { approved, status };
   });
-  if (res) showApproved(herdr, paneId, res.approved);
   return res ?? { ...none, busy: true };
 }
 
@@ -198,10 +190,9 @@ export function answerOps(g: Gateway): Record<string, Op> {
         g.state.manage(agent.pane_id, { name: agent.name ?? null, cwd: agent.cwd ?? null, kind: agent.agent ?? null }, agent);
       }
       const policy = setApprovalPolicy(g.cfg, g.state, agent, params.lease, params.mode, params.ttl_seconds);
-      if (policy) showWatched(g.herdr, agent.pane_id, true);
       if (policy?.mode === "ask") g.state.updateWatched((watched) => { if (watched[agent.pane_id]) watched[agent.pane_id] = { ...watched[agent.pane_id]!, dialog_id: undefined, last_status: "unknown" }; });
       g.state.audit({ op: "set_agent_approval", ok: true, args: { target: agent.pane_id, lease: params.lease, policy } });
-      const got = await approveMenus(g.cfg, g.herdr, agent.pane_id, "set_agent_approval", { waitMs: 20_000 });
+      const got = await approveMenus(g.cfg, g.rex, agent.pane_id, "set_agent_approval", { waitMs: 20_000 });
       return { pane_id: agent.pane_id, policy, auto_approved: got.approved };
     },
     // params: target, option (1-based, from the menu's options) or options (multi-select), text.
@@ -211,10 +202,10 @@ export function answerOps(g: Gateway): Record<string, Op> {
       if (text && text.length > g.cfg.maxPromptChars) throw new GatewayError("invalid_params", `text exceeds ${g.cfg.maxPromptChars} characters`);
       // Reads the menu only once no one else is answering it: it may be gone by then.
       const res = await g.state.withPane(agent.pane_id, 20_000, async () => {
-        const d = parseDialog(await menuScreen(g.herdr, agent.pane_id));
+        const d = parseDialog(await menuScreen(g.rex, agent.pane_id));
         if (!d) {
           // Usually WorkDone's notifier answered it first: say so rather than fail.
-          const now = (await g.herdr("agent.get", { target: agent.pane_id }).catch(() => null))?.agent ?? agent;
+          const now = (await g.rex("agent.get", { target: agent.pane_id }).catch(() => null))?.agent ?? agent;
           if (now.agent_status === "blocked") throw new GatewayError("no_dialog", "the agent is blocked but WorkDone can't read its menu; read_agent with source detection to see it");
           return { answered: null, status: now.agent_status, note: "no menu is up any more (WorkDone may have answered it already); nothing was pressed" };
         }
@@ -238,7 +229,7 @@ export function answerOps(g: Gateway): Record<string, Op> {
           if (text && !first.free_text) throw new GatewayError("invalid_params", `option ${first.n} ("${first.label}") takes no text; the options that do are marked free_text`);
         }
         const labels = chosen.map((n) => d.options[n - 1]!.label);
-        const result = await answerMenu(g.herdr, agent.pane_id, d, chosen, text);
+        const result = await answerMenu(g.rex, agent.pane_id, d, chosen, text);
         if (result.dialog?.dialog_id === dialogId(d)) throw new GatewayError("answer_not_applied", "the agent still shows the same menu after the answer keys; get_agent to read its current state before deciding whether to try again", { dialog_id: dialogId(d), menu: d.text });
         return { answered: { dialog_id: dialogId(d), options: chosen, labels, ...(text ? { text } : {}) }, ...result };
       });
@@ -258,8 +249,8 @@ export function answerOps(g: Gateway): Record<string, Op> {
         if (agent.agent_status === "blocked") throw new GatewayError("agent_blocked", "the agent is showing a menu: answer it with answer_agent first (choices.go_ahead is the option that lets it carry on)");
         return { steered: false, prompted: true, result: await g.handle("prompt_agent", { target: agent.pane_id, text, reply: params.reply, lease: params.lease, task: params.task, command_id: params.command_id, [INTENT]: (params as any)[INTENT] ?? { op: "steer_agent", text }, [PROVENANCE]: prov }) };
       }
-      // A menu can come up between Herdr's status and the keys: enter would answer it.
-      const d = parseDialog(await menuScreen(g.herdr, agent.pane_id));
+      // A menu can come up between Rex's status and the keys: enter would answer it.
+      const d = parseDialog(await menuScreen(g.rex, agent.pane_id));
       if (d) throw new GatewayError("agent_blocked", `the agent is showing a menu: ${lastLines(d.text, 6)}. Answer it with answer_agent first`);
       // A queued steer is read when the agent's current tool call ends, so this slice can
       // be older than the state by then (docs/coordination.md).
@@ -279,10 +270,8 @@ export function answerOps(g: Gateway): Record<string, Op> {
       const dispatch = prepared;
       const typed = dispatch ? oneLine(`${text} ${dispatch.slice}`) : text;
       const unmark = marking.mark(typed);
-      // A native app terminal gets the text and its first enter in one step (herdr-core.ts).
-      const hc = isHcId(agent.pane_id);
       try {
-        await g.herdr("pane.send_input", { pane_id: agent.pane_id, text: typed, ...(hc ? { keys: ["enter"] } : {}) });
+        await g.rex("pane.send_input", { pane_id: agent.pane_id, text: typed });
       } catch (err) {
         drop();
         unmark();
@@ -293,12 +282,12 @@ export function answerOps(g: Gateway): Record<string, Op> {
       try {
         await Bun.sleep(timing.text);
         const enters = STEER_ENTERS[agent.agent] ?? 1;
-        for (let i = hc ? 1 : 0; i < enters; i++) {
-          await press(g.herdr, agent.pane_id, ["enter"]);
+        for (let i = 0; i < enters; i++) {
+          await press(g.rex, agent.pane_id, ["enter"]);
           if (i + 1 < enters) await Bun.sleep(timing.text);
         }
         const sentState = dispatch?.settle("delivered");
-        const res = await after(g.herdr, agent.pane_id);
+        const res = await after(g.rex, agent.pane_id);
         return {
           steered: true,
           delivery: enters > 1 ? "sent now" : "queued: it reaches the agent after its current tool call",

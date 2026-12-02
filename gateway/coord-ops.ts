@@ -12,7 +12,7 @@ import { checkpoint } from "./checkpoint.ts";
 import { ack, byToken, canonical, currentTaskBinding, protoKey, taskIdentity, ensureObjective, getObjective, OBJECTIVE_ID_RE, ownedBy, planTasks, prepareDispatch, reportTask, resolveOwners, settleDispatch, unmetDeps, type Change, type CoordStore, type Objective, type Task } from "./coord.ts";
 import { resumeView, snapshotView, taskSlice, type Live } from "./coord-views.ts";
 import type { Gateway } from "./gateway.ts";
-import { unsent } from "./herdr-socket.ts";
+import { unsent } from "./rex-cli.ts";
 import type { StateStore } from "./state.ts";
 import { optBool, optStr, str, type Op, type Params } from "./params.ts";
 
@@ -23,7 +23,7 @@ function objectiveId(params: Params): string {
 }
 
 async function liveAgents(g: Gateway): Promise<{ agents: any[]; live: Live }> {
-  const agents: any[] = ((await g.herdr("agent.list", {}).catch(() => null))?.agents ?? []).filter((a: any) => paneInScope(a, g.cfg.allowedRoots));
+  const agents: any[] = ((await g.rex("agent.list", {}).catch(() => null))?.agents ?? []).filter((a: any) => paneInScope(a, g.cfg.allowedRoots));
   const live: Live = Object.fromEntries(agents.map((a: any) => [a.pane_id, { status: a.agent_status ?? "unknown", name: a.name ?? null, session: a.agent_session?.value ?? null }]));
   return { agents, live };
 }
@@ -83,10 +83,10 @@ function supervisorCheck(o: Objective, lease: string | null, takeOver = false) {
   }
 }
 
-// How a send to Herdr failed. Herdr's own refusal (agent_busy, agent_not_ready, ...)
+// How a send to Rex failed. Rex's own refusal (agent_busy, agent_not_ready, ...)
 // means nothing went in, and so does a transport failure before the request left whole.
 // One after it left (no answer, a closed or broken socket) may or may not have delivered it.
-const AMBIGUOUS = new Set(["herdr_timeout", "herdr_closed", "herdr_bad_response", "herdr_unavailable"]);
+const AMBIGUOUS = new Set(["rex_timeout", "rex_closed", "rex_bad_response", "rex_unavailable"]);
 export const sendOutcome = (err: unknown): "refused" | "unknown" =>
   err instanceof GatewayError && (!AMBIGUOUS.has(err.code) || unsent(err)) ? "refused" : "unknown";
 
@@ -206,12 +206,12 @@ export function coordOps(g: Gateway): Record<string, Op> {
     },
 
     // Internal, run by a worker with workdone-task. token authorizes one binding;
-    // HERDR_PANE_ID (pane_id) is a convenience that works only for unbound owners.
+    // REX_BLOCK (pane_id) is a convenience that works only for unbound owners.
     // No delta: the worker's own task slice.
     async coord_report(params) {
       const token = optStr(params, "token");
       const paneParam = optStr(params, "pane_id", TARGET_RE);
-      if (!token && !paneParam) throw new GatewayError("invalid_params", "pass the --token from your task slice (or run inside your Herdr pane)");
+      if (!token && !paneParam) throw new GatewayError("invalid_params", "pass the --token from your task slice (or run inside your Rex pane)");
       const { agents, live } = await liveAgents(g);
       const delta: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(params)) if (!["token", "pane_id", "objective", "task", "id"].includes(k)) delta[k] = v;

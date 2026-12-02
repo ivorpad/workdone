@@ -6,7 +6,7 @@
 // {
 //   "disabled": ["coord.changed"],
 //   "hooks": {
-//     "deploy": { "description": "A deploy finished.", "secretFile": "/etc/herdr-mcp/hooks/deploy.secret",
+//     "deploy": { "description": "A deploy finished.", "secretFile": "/etc/workdone-mcp/hooks/deploy.secret",
 //                 "payloadSchema": { "type": "object", "properties": { "status": { "type": "string" } } } }
 //   }
 // }
@@ -90,7 +90,7 @@ function verified(keys: Buffer[], id: string, timestamp: string, body: string, h
 export function createHookHandler(service: Pick<EventsService, "addHook">, current: () => LoadedSources, log: (line: string) => void = console.log, now: () => number = Date.now) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
-    if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true, service: "herdr-mcp-hooks" });
+    if (url.pathname === "/healthz" && req.method === "GET") return Response.json({ ok: true, service: "workdone-mcp-hooks" });
     const short = /^\/hooks\/([^/]+)$/.exec(url.pathname)?.[1];
     const name = short && HOOK_NAME.test(short) ? `hook.${short}` : undefined;
     const hook = name ? current().hooks.get(name) : undefined;

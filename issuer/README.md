@@ -30,7 +30,7 @@ It has been built and tested, not deployed. The tests run the whole sign-in agai
    ```
 
    `ISSUER_URL` must be exactly `auth.issuer` in the MCP config, and `MCP_RESOURCE` exactly `auth.resource`. A mismatch shows up as `invalid_token` on every call.
-4. **The MCP side.** Copy `jwks.json` to `/etc/herdr-mcp/issuer-jwks.json`. In `principal-grants.json` the subject is `owner` (or whatever `OWNER_SUBJECT` is). The `auth` block in the runbook then takes `issuer` = `ISSUER_URL` and `algorithms: ["RS256"]`.
+4. **The MCP side.** Copy `jwks.json` to `/etc/workdone-mcp/issuer-jwks.json`. In `principal-grants.json` the subject is `owner` (or whatever `OWNER_SUBJECT` is). The `auth` block in the runbook then takes `issuer` = `ISSUER_URL` and `algorithms: ["RS256"]`.
 5. **The service.** `deploy/systemd/workdone-issuer.service`, then `systemctl enable --now workdone-issuer`. Check `curl https://auth.example.com/.well-known/openid-configuration` for `"code_challenge_methods_supported":["S256"]` and `"client_id_metadata_document_supported":true`.
 
 Then carry on with the runbook from "Connect the separate Events development app with OAuth".

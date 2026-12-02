@@ -1,25 +1,25 @@
 [Unit]
-Description=OpenAI Secure MCP Tunnel client for herdr-mcp
-After=network-online.target herdr-mcp.service
+Description=OpenAI Secure MCP Tunnel client for workdone-mcp
+After=network-online.target workdone-mcp.service
 Wants=network-online.target
-Requires=herdr-mcp.service
+Requires=workdone-mcp.service
 
 [Service]
 Type=simple
-User=herdr-mcp
-Group=herdr-mcp
-# CONTROL_PLANE_API_KEY lives only here (mode 600, owned by herdr-mcp).
-EnvironmentFile=/etc/herdr-mcp/tunnel.env
-Environment=TUNNEL_CLIENT_PROFILE_DIR=/etc/herdr-mcp/tunnel-client
-Environment=HOME=/var/lib/herdr-mcp
+User=workdone-mcp
+Group=workdone-mcp
+# CONTROL_PLANE_API_KEY lives only here (mode 600, owned by workdone-mcp).
+EnvironmentFile=/etc/workdone-mcp/tunnel.env
+Environment=TUNNEL_CLIENT_PROFILE_DIR=/etc/workdone-mcp/tunnel-client
+Environment=HOME=/var/lib/workdone-mcp
 # The client probes the MCP server once when it starts and leaves the channel disabled
-# if that fails. herdr-mcp takes a moment to listen after it starts, and restarting it
+# if that fails. workdone-mcp takes a moment to listen after it starts, and restarting it
 # restarts this unit too, so wait until it answers.
 ExecStartPre=/bin/sh -c 'i=0; until /usr/bin/curl -fsS -o /dev/null -m 1 http://127.0.0.1:8787/healthz; do i=$$((i+1)); [ "$$i" -ge 30 ] && exit 1; sleep 1; done'
-ExecStart=/opt/tunnel-client/tunnel-client run --profile herdr-mcp --log.level=info --log.format=json
+ExecStart=/opt/tunnel-client/tunnel-client run --profile workdone-mcp --log.level=info --log.format=json
 Restart=always
 RestartSec=5
-StateDirectory=herdr-mcp
+StateDirectory=workdone-mcp
 
 NoNewPrivileges=yes
 ProtectSystem=strict

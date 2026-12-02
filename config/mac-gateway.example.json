@@ -1,5 +1,4 @@
 {
-  "herdrSocketPath": "~/.config/herdr/herdr.sock",
   "allowedRoots": ["~/src/my-projects"],
   "repos": {
     "example": {
@@ -17,7 +16,7 @@
     "timeoutSec": 600
   },
   "agentKinds": ["claude", "codex", "cursor", "opencode", "pi"],
-  "agentModels": "~/.config/herdr-chatgpt/agent-models.json",
+  "agentModels": "~/.config/workdone/agent-models.json",
   "allowExec": false,
   "allowFileRead": false,
   "allowFileWrite": false,
@@ -39,5 +38,5 @@
   "maxWaitMs": 110000,
   "maxFileBytes": 2000000,
   "maxOutputBytes": 60000,
-  "stateDir": "~/.local/state/herdr-chatgpt"
+  "stateDir": "~/.local/state/workdone"
 }

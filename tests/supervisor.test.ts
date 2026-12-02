@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { SUPERVISOR_ACTIONS, supervise, type SupervisorObservation } from "../gateway/supervisor.ts";
 import { FANOUT, TOOLS } from "../mcp/src/tools.ts";
@@ -142,14 +142,14 @@ test("supervisor_status is scoped, read-only, lease-free and available through M
       { pane_id: "w1:p5", agent: "codex", agent_status: "working", cwd: "/srv/allowed" },
     ];
     const calls: string[] = [];
-    const herdr: HerdrCall = async (method) => {
+    const rex: RexCall = async (method) => {
       calls.push(method);
       if (method === "session.snapshot") return { snapshot: { agents, panes: [{ pane_id: "w1:p6", cwd: "/srv/allowed", agent: null }] } };
       if (method === "agent.list") return { agents };
       if (method === "agent.read") return { text: "" };
       throw new Error(`Unexpected call: ${method}`);
     };
-    const g = new Gateway(cfg, herdr);
+    const g = new Gateway(cfg, rex);
     for (const a of agents.slice(0, 4)) g.state.manage(a.pane_id, { name: null, cwd: a.cwd }, { ...a, state_change_seq: 1 });
     g.state.manage("w1:p6", { name: null, cwd: "/srv/allowed" }, { agent_status: "background" });
     const files = () => Object.fromEntries(readdirSync(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]));

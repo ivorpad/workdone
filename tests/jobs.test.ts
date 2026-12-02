@@ -21,7 +21,7 @@ exit $code
 `;
 
 function setup(extra: Record<string, unknown> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "herdr-jobs-"));
+  const dir = mkdtempSync(join(tmpdir(), "workdone-jobs-"));
   const bin = join(dir, "jev-browser");
   writeFileSync(bin, FAKE);
   chmodSync(bin, 0o755);

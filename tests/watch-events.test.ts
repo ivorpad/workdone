@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
-import { herdrSubscribe, type Subscribe } from "../gateway/herdr-events.ts";
+import { rexSubscribe, type Subscribe } from "../gateway/rex-events.ts";
 import type { Watched } from "../gateway/state.ts";
 
-// Stands in for Herdr's events.subscribe: push() delivers one event to the open subscription.
+// Stands in for Rex's event stream: push() delivers one event to the open subscription.
 function fakeEvents() {
   const opened: Array<Array<Record<string, unknown>>> = [];
   const queue: any[] = [];
@@ -47,11 +47,11 @@ function fakeEvents() {
 }
 
 function setup() {
-  const state = mkdtempSync(join(tmpdir(), "herdr-wait-"));
+  const state = mkdtempSync(join(tmpdir(), "workdone-wait-"));
   const agents: any[] = [{ pane_id: "w1:p1", agent: "claude", agent_status: "working", cwd: "/srv/allowed/app", state_change_seq: 1 }];
   let lists = 0;
   const events = fakeEvents();
-  const herdr = Object.assign(
+  const rex = Object.assign(
     async (method: string) => {
       if (method === "agent.list") {
         lists++;
@@ -61,7 +61,7 @@ function setup() {
     },
     { subscribe: events.subscribe },
   );
-  const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state] }), herdr);
+  const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state] }), rex);
   const watch = (entries: Record<string, Partial<Watched>>) => writeFileSync(join(state, "watch.json"), JSON.stringify(entries));
   const entry = { name: "fixer", cwd: null, since: new Date(Date.now() - 60_000).toISOString(), last_status: "working", managed: true, busy: true, seq: 1 };
   return { gw, agents, events, watch, entry, lists: () => lists };
@@ -137,16 +137,16 @@ describe("watch_poll with wait_ms", () => {
     expect(await gw.handle("watch_poll", {})).toEqual({ messages: [], remaining: 1 });
     expect(events.opened).toHaveLength(0);
   });
-  test("a Herdr without subscriptions is polled once", async () => {
+  test("a Rex without subscriptions is polled once", async () => {
     const { gw, watch, entry, lists } = setup();
-    (gw.herdr as any).subscribe = async () => {
+    (gw.rex as any).subscribe = async () => {
       throw new Error("unknown method");
     };
     watch({ "w1:p1": entry });
     expect(await gw.handle("watch_poll", { wait_ms: 20_000 })).toEqual({ messages: [], remaining: 1 });
     expect(lists()).toBe(1);
   });
-  test("Herdr going away ends the wait with one more pass", async () => {
+  test("Rex going away ends the wait with one more pass", async () => {
     const { gw, events, watch, entry, lists } = setup();
     watch({ "w1:p1": entry });
     setTimeout(() => events.hangUp(), 30);
@@ -171,53 +171,31 @@ describe("watch_poll with wait_ms", () => {
   });
 });
 
-describe("herdrSubscribe over a socket", () => {
-  test("ack first, then events, split mid-line and mid-character", async () => {
-    const path = join(mkdtempSync(join(tmpdir(), "herdr-sock-")), "h.sock");
-    let request = "";
-    let ended = false;
-    const server = Bun.listen({
-      unix: path,
-      socket: {
-        data(s, d) {
-          request += d.toString();
-          const ev = Buffer.from(JSON.stringify({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", title: "café ✓" } }) + "\n");
-          const cut = ev.indexOf(Buffer.from("✓")) + 1;
-          s.write('{"id":"x","result":{"type":"subscription_started"}}\n' + '{"event":"a","data":{}}\n'.slice(0, 5));
-          setTimeout(() => s.write('{"event":"a","data":{}}\n'.slice(5)), 10);
-          setTimeout(() => s.write(ev.subarray(0, cut)), 20);
-          setTimeout(() => s.write(ev.subarray(cut)), 30);
-        },
-        close() {
-          ended = true;
-        },
-      },
-    });
+describe("rexSubscribe over `rex events --all --json`", () => {
+  // Lines as Rex 0.1.0-preview.25 printed them on 2026-12-02, trimmed.
+  const line = (block: string, name: string, payload: unknown = {}) =>
+    JSON.stringify({ type: "session_event", payload: { session_id: "session:01a2", event: { type: "block_event", payload: { block_id: block, creator_name: "com.superlogical.terminal", name, payload } } } });
+  test("status reports, exits and new programs become the watcher's events, for the panes asked about", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rex-events-"));
+    const bin = join(dir, "rex");
+    const lines = [
+      JSON.stringify({ type: "session_event", payload: { session_id: "session:01a2", event: { type: "client_connected", payload: {} } } }),
+      line("block:01a2-aaaa-0001", "title_changed", { title: "x" }),
+      line("block:01a2-bbbb-0002", "program_status_changed", { id: "", record: { state: "working" }, reason: "report" }),
+      line("block:01a2-aaaa-0001", "program_status_changed", { id: "", record: { state: "done" }, reason: "report" }),
+      line("block:01a2-bbbb-0002", "child_exited", { exit_code: 0 }),
+      "not json",
+    ];
+    writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${lines.join("\n")}\nEOF\nsleep 5\n`, { mode: 0o755 });
+    const sub = await rexSubscribe(bin)([{ type: "pane.agent_status_changed", pane_id: "block:01a2-aaaa-0001" }, { type: "pane.exited" }]);
     try {
-      const sub = await herdrSubscribe(path)([{ type: "pane.exited" }]);
-      expect(JSON.parse(request)).toMatchObject({ method: "events.subscribe", params: { subscriptions: [{ type: "pane.exited" }] } });
-      expect(await sub.next(1000)).toEqual({ event: "a", data: {} });
-      expect(await sub.next(1000)).toEqual({ event: "pane.agent_status_changed", data: { pane_id: "w1:p1", title: "café ✓" } });
+      expect(await sub.next(2000)).toEqual({ event: "pane.agent_status_changed", data: { pane_id: "block:01a2-aaaa-0001" } });
+      expect(await sub.next(2000)).toEqual({ event: "pane.exited", data: { pane_id: "block:01a2-bbbb-0002" } });
       expect(await sub.next(50)).toBeNull();
+    } finally {
       sub.close();
-      await Bun.sleep(20);
-      expect(ended).toBe(true);
-      await expect(sub.next(10)).rejects.toMatchObject({ code: "herdr_closed" });
-    } finally {
-      server.stop(true);
     }
-  });
-  test("an error instead of the ack rejects", async () => {
-    const path = join(mkdtempSync(join(tmpdir(), "herdr-sock-")), "h.sock");
-    const server = Bun.listen({
-      unix: path,
-      socket: { data: (s) => void s.write('{"id":"x","error":{"code":"unknown_method","message":"no"}}\n') },
-    });
-    try {
-      await expect(herdrSubscribe(path)([])).rejects.toMatchObject({ code: "unknown_method" });
-      await expect(herdrSubscribe(join(path, "missing"))([])).rejects.toMatchObject({ code: "herdr_unavailable" });
-    } finally {
-      server.stop(true);
-    }
+    await Bun.sleep(20);
+    await expect(sub.next(10)).rejects.toMatchObject({ code: "rex_closed" });
   });
 });

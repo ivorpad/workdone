@@ -1,5 +1,4 @@
 {
-  "herdrSocketPath": "~/.config/herdr/herdr.sock",
   "allowedRoots": ["~/src"],
   "repos": {},
   "agentKinds": ["claude", "codex"],
@@ -20,5 +19,5 @@
   "maxWaitMs": 110000,
   "maxFileBytes": 2000000,
   "maxOutputBytes": 60000,
-  "stateDir": "~/.local/state/herdr-chatgpt"
+  "stateDir": "~/.local/state/workdone"
 }

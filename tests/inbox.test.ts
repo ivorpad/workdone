@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { StateStore, type InboxEntry } from "../gateway/state.ts";
 
@@ -20,7 +20,7 @@ function setup() {
     { pane_id: "w1:p1", name: "worker-a", agent: "claude", agent_status: "idle", cwd: "/srv/allowed/app", agent_session: { value: "sa" }, state_change_seq: 1 },
     { pane_id: "w1:p2", name: "worker-b", agent: "codex", agent_status: "idle", cwd: "/srv/allowed/app", agent_session: { value: "sb" }, state_change_seq: 1 },
   ];
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "agent.list") return { agents };
     if (method === "agent.get") return { agent: agents.find((a) => a.pane_id === params.target || a.name === params.target) };
     if (method === "pane.get") return { pane: agents.find((a) => a.pane_id === params.pane_id) };
@@ -28,7 +28,7 @@ function setup() {
     if (method === "agent.prompt") { const a = agents.find((x) => x.pane_id === params.target)!; return { agent: { ...a } }; }
     return { read: { text: "" } };
   };
-  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), herdr);
+  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), rex);
   const list = async (): Promise<any> => g.handle("inbox_list", {});
   return { g, state, agents, list };
 }

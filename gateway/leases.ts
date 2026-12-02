@@ -92,7 +92,7 @@ export function leaseOps(g: Gateway) {
       if (op === "close" && (params.kind === "tab" || params.kind === "workspace")) {
         const id = need(params);
         const key = params.kind === "tab" ? "tab_id" : "workspace_id";
-        const panes = ((await g.herdr("pane.list", {})).panes ?? []).filter((p: any) => p[key] === params.id);
+        const panes = ((await g.rex("pane.list", {})).panes ?? []).filter((p: any) => p[key] === params.id);
         const leases = g.state.leases();
         for (const p of panes) {
           const h = holder(leases, p.pane_id);
@@ -120,7 +120,7 @@ export function leaseOps(g: Gateway) {
     return id;
   }
 
-  // close, on its last read before the Herdr call: the pane may have changed hands or
+  // close, on its last read before the Rex call: the pane may have changed hands or
   // started an agent since check ran. An agent must be the caller's; a shell pane must
   // not be another thread's.
   function closeGuard(lease: unknown, pane: any) {

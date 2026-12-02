@@ -227,7 +227,7 @@ function commitPending(store: CoordStore, o: Objective, t: Task, now: string, st
 }
 
 // The second half: what happened to the prompt. delivered commits a pending binding (or
-// marks the current one prompted). refused: Herdr said no, nothing reached the run, so
+// marks the current one prompted). refused: Rex said no, nothing reached the run, so
 // the pending binding is dropped (or the binding's dispatch restored) and nothing else
 // is touched; whatever was written in between stays. unknown: the transport failed after
 // sending; the binding becomes current (its run may hold the token) with protocol

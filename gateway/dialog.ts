@@ -11,7 +11,7 @@
 //   Pi           → Yes               arrows, then enter (extension UI selector)
 //   OpenCode     Allow once ...       horizontal arrows, then enter; selection is ANSI color
 //
-// Herdr flags most of these as blocked, but not all: Codex's folder trust, update and
+// The CLIs report most of these to Rex as blocked, but not all: Codex's folder trust, update and
 // model notices, and Cursor's folder trust, read as idle. goAhead says which menus
 // only ask for a go-ahead, and which option gives it.
 
@@ -36,7 +36,7 @@ export interface Dialog {
   multi: boolean;
   free_text: boolean;
   style: "numbered" | "lettered" | "hinted" | "plain" | "horizontal";
-  // Per option: letters go in as typed text, anything else as a Herdr key.
+  // Per option: letters go in as typed text, anything else as a Rex key.
   keys: string[][];
   // Labels plus wrapped continuation lines, for policy checks. Question descriptions
   // stay separate from the short labels shown in choices.
@@ -234,7 +234,7 @@ function plain(lines: string[]): Found {
 // sent, and an enter would send the agent's words as the owner's. So this reads the
 // raw screen (agent.read with format ansi) and reports ghost: true when every visible
 // character after the marker is dim. A menu's cursor line (❯ 1. Yes) is not an input
-// box: null, parseDialog has it. Without the escapes (a text read, or herdr's
+// box: null, parseDialog has it. Without the escapes (a text read, or Rex's
 // detection source) a suggestion reads as typed: callers pass only ansi reads.
 export interface InputLine {
   text: string;

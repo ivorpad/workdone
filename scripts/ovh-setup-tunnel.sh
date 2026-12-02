@@ -5,8 +5,8 @@ set -eu
 tunnel_id=${1:?usage: $0 tunnel_<id>}
 case $tunnel_id in tunnel_*) ;; *) echo "tunnel id should start with tunnel_" >&2; exit 2 ;; esac
 
-env_file=/etc/herdr-mcp/tunnel.env
-profile_dir=/etc/herdr-mcp/tunnel-client
+env_file=/etc/workdone-mcp/tunnel.env
+profile_dir=/etc/workdone-mcp/tunnel-client
 tc=/opt/tunnel-client/tunnel-client
 
 if [ -t 0 ]; then
@@ -26,24 +26,24 @@ case $key in *[!A-Za-z0-9_-]*) echo "key contains unexpected characters (spaces 
 [ -e "$env_file" ] && cp -p "$env_file" "$env_file.bak-$(date +%Y%m%d%H%M%S)"
 umask 077
 printf 'CONTROL_PLANE_API_KEY=%s\n' "$key" > "$env_file"
-chown herdr-mcp:herdr-mcp "$env_file"; chmod 600 "$env_file"
+chown workdone-mcp:workdone-mcp "$env_file"; chmod 600 "$env_file"
 unset key
 
-install -d -m 750 -o herdr-mcp -g herdr-mcp "$profile_dir"
-# runuser keeps the caller's cwd, which herdr-mcp usually cannot read.
+install -d -m 750 -o workdone-mcp -g workdone-mcp "$profile_dir"
+# runuser keeps the caller's cwd, which workdone-mcp usually cannot read.
 cd /tmp
-run_as() { runuser -u herdr-mcp -- env HOME=/var/lib/herdr-mcp TUNNEL_CLIENT_PROFILE_DIR="$profile_dir" "$@"; }
+run_as() { runuser -u workdone-mcp -- env HOME=/var/lib/workdone-mcp TUNNEL_CLIENT_PROFILE_DIR="$profile_dir" "$@"; }
 
 # The key reaches init/doctor only through the environment, never argv.
 set -a; . "$env_file"; set +a
-run_as "$tc" init --sample sample_mcp_remote_no_auth --profile herdr-mcp --force \
+run_as "$tc" init --sample sample_mcp_remote_no_auth --profile workdone-mcp --force \
   --tunnel-id "$tunnel_id" --mcp-server-url http://127.0.0.1:8787/mcp
-run_as "$tc" doctor --profile herdr-mcp --explain || {
+run_as "$tc" doctor --profile workdone-mcp --explain || {
   echo "doctor failed; fix the above before starting the service" >&2; exit 1; }
 unset CONTROL_PLANE_API_KEY
 
-systemctl enable openai-herdr-tunnel.service
-systemctl restart openai-herdr-tunnel.service
+systemctl enable workdone-tunnel.service
+systemctl restart workdone-tunnel.service
 sleep 5
-systemctl --no-pager --lines=15 status openai-herdr-tunnel.service || true
+systemctl --no-pager --lines=15 status workdone-tunnel.service || true
 curl -fsS http://127.0.0.1:8080/readyz && echo

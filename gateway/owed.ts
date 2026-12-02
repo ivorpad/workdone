@@ -1,6 +1,6 @@
 // owed_work: the work started through WorkDone on this machine that the user is still owed,
 // read from the gateway's own state (work.json first, then watch.json, inbox.json,
-// leases.json, coord.json) and one Herdr agent list. Read-only. A delivered event or a
+// leases.json, coord.json) and one Rex agent list. Read-only. A delivered event or a
 // card that showed it changes nothing here: open work stays until it is settled, and
 // anything else until the agent gets a follow-up or the owner dismisses it.
 // owedDigest is the same derivation from state alone, small enough to ride on other results.
@@ -25,7 +25,7 @@ export interface OwedState {
   work: Record<string, Work>;
 }
 
-// One Herdr read: agents in scope by pane, and panes with a live agent outside the roots,
+// One Rex read: agents in scope by pane, and panes with a live agent outside the roots,
 // which are left out as every other op leaves them out.
 export interface LiveAgents {
   agents: Map<string, any>;
@@ -66,7 +66,7 @@ const BACKGROUND = new Set(["background", "stopped"]);
 const tail = (id: string) => "…" + id.slice(-4);
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-// One consistent read of the five files, under the state lock and outside any Herdr call.
+// One consistent read of the five files, under the state lock and outside any Rex call.
 export function readOwed(state: StateStore): OwedState {
   return state.transaction(() => ({ watched: state.watched(), inbox: state.inbox(), leases: state.leases(), coord: state.coord(), work: state.work() }));
 }
@@ -219,7 +219,7 @@ function oneLine(i: OwedItem): string {
   return clip(`${who} ${i.state}: ${said.replace(/\s+/g, " ").trim()}`, 120);
 }
 
-// From state files only, no Herdr call: what other results carry as owed. Without a live
+// From state files only, no Rex call: what other results carry as owed. Without a live
 // read it can't see scope changes since a watch was written; owed_work can.
 export function owedDigest(state: StateStore, roots: string[], now = Date.now()) {
   const { counts, items } = deriveOwed(readOwed(state), { roots, live: null, now });
@@ -234,9 +234,9 @@ export function owedOps(g: Gateway): Record<string, Op> {
       const now = Date.now();
       const snap = readOwed(g.state);
       let live: LiveAgents | null = null;
-      let herdrError: string | null = null;
+      let readError: string | null = null;
       try {
-        const agents: any[] = (await g.herdr("agent.list", {})).agents ?? [];
+        const agents: any[] = (await g.rex("agent.list", {})).agents ?? [];
         live = { agents: new Map(), hidden: new Set() };
         for (const a of agents) {
           if (typeof a?.pane_id !== "string") continue;
@@ -245,22 +245,22 @@ export function owedOps(g: Gateway): Record<string, Op> {
         }
       } catch (err) {
         // The state still says what is owed; statuses are then the watcher's last look.
-        herdrError = String((err as { code?: unknown })?.code ?? "herdr_error");
+        readError = String((err as { code?: unknown })?.code ?? "rex_error");
       }
       const derived = deriveOwed(snap, { roots: g.cfg.allowedRoots, live, lease, now });
       // An entry's text is a preview: the whole message, when kept, is read_message with text_id.
       const owed = { ...derived, items: derived.items.map((i) => ({ ...i, unanswered: i.unanswered.map((e) => (hasMessage(g.cfg.stateDir, e.id) ? { ...e, text_id: e.id } : e)) })) };
-      // Herdr's "done" (finished, nobody looked yet) on agents no item covers, as the console's
+      // The CLI's "done" (finished, nobody looked yet) on agents no item covers, as the console's
       // derived inbox entries: an entry stored at or after the reply stands in for it.
       const covered = new Set(owed.items.map((i) => i.pane_id));
       const done = [...(live?.agents.values() ?? [])].filter((a) => a.agent_status === "done" && !covered.has(a.pane_id)).slice(0, 20);
       const unwatched = await Promise.all(done.map(async (a) => {
-        const reply = await agentReply(g.cfg, a, { herdr: g.herdr }).catch(() => null);
+        const reply = await agentReply(g.cfg, a, { rex: g.rex }).catch(() => null);
         const said = Date.parse(reply?.at ?? "") || 0;
         if (snap.inbox.some((e) => e.pane_id === a.pane_id && Date.parse(e.at) >= said - 60_000)) return null;
         return { pane_id: a.pane_id as string, agent: (a.name ?? null) as string | null, kind: (a.agent ?? null) as string | null, cwd: (a.foreground_cwd ?? a.cwd ?? null) as string | null, last_reply_at: reply?.at ?? null };
       }));
-      return { ...owed, unwatched_done: unwatched.filter((x) => x !== null), ...(herdrError ? { herdr_error: herdrError } : {}) };
+      return { ...owed, unwatched_done: unwatched.filter((x) => x !== null), ...(readError ? { rex_error: readError } : {}) };
     },
   };
 }

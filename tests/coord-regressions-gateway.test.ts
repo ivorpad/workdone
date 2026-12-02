@@ -1,12 +1,12 @@
 // Regressions for the orchestration review (2026-10-06) through the gateway: a prompt
-// carrying a task slice is a dispatch with an outcome. Herdr is mocked; state is a
+// carrying a task slice is a dispatch with an outcome. Rex is mocked; state is a
 // temporary directory.
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { GatewayError, loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
 const dirs: string[] = [];
@@ -30,7 +30,7 @@ function setup() {
     if (typeof s === "function") return await s();
     if (s instanceof GatewayError) throw s;
   };
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "agent.list") return { agents };
     if (method === "agent.get") return { agent: agents.find((a) => a.pane_id === params.target || a.name === params.target) };
     if (method === "pane.get") return { pane: agents.find((a) => a.pane_id === params.pane_id) };
@@ -48,7 +48,7 @@ function setup() {
     }
     return { read: { text: "" } };
   };
-  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), herdr);
+  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), rex);
   const coord = () => JSON.parse(readFileSync(join(state, "coord.json"), "utf8"));
   const tokenIn = (text: string) => /--token (wdt_[A-Za-z0-9_-]+)/.exec(text)?.[1];
   const prompts = () => sent.filter((x) => x.method === "agent.prompt").map((x) => x.text!);
@@ -85,8 +85,8 @@ describe("4. dispatch of a bound prompt", () => {
   test("an ambiguous transport failure is dispatch_unknown: not running, not resent, settled by the run's report", async () => {
     const t = setup();
     const lease = await planned(t);
-    t.next["agent.prompt"]!.push(new GatewayError("herdr_timeout", "herdr agent.prompt timed out"));
-    await expect(t.g.handle("prompt_agent", { target: "worker-a", text: "go", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "herdr_timeout" });
+    t.next["agent.prompt"]!.push(new GatewayError("rex_timeout", "rex agent.prompt timed out"));
+    await expect(t.g.handle("prompt_agent", { target: "worker-a", text: "go", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "rex_timeout" });
     expect(t.prompts()).toEqual([]);
     const build = t.coord().objectives.demo.tasks.build;
     expect(build).toMatchObject({ status: "queued", protocol: "dispatch_unknown", binding: { dispatch: { state: "unknown" } } });
@@ -100,10 +100,10 @@ describe("4. dispatch of a bound prompt", () => {
   test("a transport failure before the prompt left whole (unsent) is a refusal: no binding, no dispatch_unknown, and the same command_id retries", async () => {
     const t = setup();
     const lease = await planned(t);
-    // What herdrSocket throws when Herdr hangs up on a request it never read to the end.
-    t.next["agent.prompt"]!.push(new GatewayError("herdr_closed", "herdr closed the connection without a response; the request was not sent whole", { unsent: true }));
+    // What the Rex CLI throws when Rex hangs up on a request it never read to the end.
+    t.next["agent.prompt"]!.push(new GatewayError("rex_closed", "rex closed the connection without a response; the request was not sent whole", { unsent: true }));
     const ask = { target: "worker-a", text: "go", task: { objective: "demo", id: "build" }, lease, command_id: "brief-v1" };
-    await expect(t.g.handle("prompt_agent", ask)).rejects.toMatchObject({ code: "herdr_closed" });
+    await expect(t.g.handle("prompt_agent", ask)).rejects.toMatchObject({ code: "rex_closed" });
     expect(t.coord().objectives.demo.tasks.build).toMatchObject({ status: "queued", binding: null, pending: null, generation: 0, protocol: null });
     expect(t.coord().objectives.demo.transitions).toEqual([]);
     expect(t.coord().commands["brief-v1"]).toMatchObject({ state: "refused" });
@@ -116,7 +116,7 @@ describe("4. dispatch of a bound prompt", () => {
     const t = setup();
     const lease = await planned(t);
     t.next["agent.prompt"]!.push(async () => {
-      // The agent got the text and reported before Herdr answered.
+      // The agent got the text and reported before Rex answered.
       const token = t.coord().objectives.demo.tasks.build.pending.binding.token;
       await t.g.handle("coord_report", { token, report_id: "early", evidence: ["already working"] });
       await t.g.request("coord_update", { objective: "demo", lease, tasks: [{ id: "build", next_action: "keep going" }] });
@@ -166,8 +166,8 @@ describe("4. dispatch of a bound prompt", () => {
     t.next["pane.send_input"]!.push(new GatewayError("pane_not_found", "no such pane"));
     await expect(t.g.handle("steer_agent", { target: "worker-a", text: "also do x", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "pane_not_found" });
     expect(t.coord().objectives.demo.tasks.build).toMatchObject({ binding: null, pending: null, status: "queued" });
-    t.next["agent.send_keys"]!.push(new GatewayError("herdr_closed", "closed"));
-    await expect(t.g.handle("steer_agent", { target: "worker-a", text: "also do x", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "herdr_closed" });
+    t.next["agent.send_keys"]!.push(new GatewayError("rex_closed", "closed"));
+    await expect(t.g.handle("steer_agent", { target: "worker-a", text: "also do x", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "rex_closed" });
     expect(t.coord().objectives.demo.tasks.build).toMatchObject({ status: "queued", protocol: "dispatch_unknown", binding: { dispatch: { state: "unknown" } } });
     // In doubt: nothing more goes to that pane until the supervisor resolves it.
     await expect(t.g.handle("steer_agent", { target: "worker-a", text: "and y", lease })).rejects.toMatchObject({ code: "dispatch_unknown" });
@@ -182,10 +182,10 @@ describe("4. idempotent commands and the pane fence (review P2s)", () => {
   test("a retry with the same command_id after an ambiguous failure is not sent again", async () => {
     const t = setup();
     const lease = await planned(t);
-    // Herdr took the prompt, then the connection broke before it answered.
-    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed" }); throw new GatewayError("herdr_closed", "closed"); });
+    // Rex took the prompt, then the connection broke before it answered.
+    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed" }); throw new GatewayError("rex_closed", "closed"); });
     const ask = { target: "worker-a", text: "go", task: { objective: "demo", id: "build" }, lease, command_id: "client-command-1" };
-    await expect(t.g.handle("prompt_agent", ask)).rejects.toMatchObject({ code: "herdr_closed" });
+    await expect(t.g.handle("prompt_agent", ask)).rejects.toMatchObject({ code: "rex_closed" });
     await expect(t.g.handle("prompt_agent", ask)).rejects.toMatchObject({ code: "dispatch_unknown" });
     await expect(t.g.handle("prompt_agent", { ...ask, command_id: "client-command-2" })).rejects.toMatchObject({ code: "dispatch_unknown" });
     await expect(t.g.handle("prompt_agent", { target: "worker-a", text: "plain question" })).rejects.toMatchObject({ code: "dispatch_unknown" });
@@ -209,8 +209,8 @@ describe("4. idempotent commands and the pane fence (review P2s)", () => {
     const lease = await planned(t);
     const ask = { target: "worker-a", text: "go", task: { objective: "demo", id: "build" }, lease, command_id: "client-command-7" };
     setSystemTime(new Date("2026-10-06T05:00:10Z"));
-    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed" }); throw new GatewayError("herdr_closed", "closed"); });
-    await expect(t.g.request("prompt_agent", ask)).rejects.toMatchObject({ code: "herdr_closed" });
+    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed" }); throw new GatewayError("rex_closed", "closed"); });
+    await expect(t.g.request("prompt_agent", ask)).rejects.toMatchObject({ code: "rex_closed" });
     setSystemTime(new Date("2026-10-06T05:07:40Z"));
     await expect(t.g.request("prompt_agent", ask)).rejects.toMatchObject({ code: "dispatch_unknown" });
     await t.g.request("coord_update", { objective: "demo", lease, tasks: [{ id: "build", dispatch: "delivered" }] });
@@ -261,10 +261,10 @@ describe("4. idempotent commands and the pane fence (review P2s)", () => {
 });
 
 describe("wait: true timeouts on a bound prompt (frozen review delta)", () => {
-  test("herdr_timeout (no answer) is unknown: not submitted, not working, and not resent", async () => {
+  test("rex_timeout (no answer) is unknown: not submitted, not working, and not resent", async () => {
     const t = setup();
     const lease = await planned(t);
-    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed?" }); throw new GatewayError("herdr_timeout", "herdr agent.prompt timed out"); });
+    t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed?" }); throw new GatewayError("rex_timeout", "rex agent.prompt timed out"); });
     const ask = { target: "worker-a", text: "go", wait: true, timeout_ms: 1000, task: { objective: "demo", id: "build" }, lease, command_id: "wait-1" };
     const out: any = await t.g.request("prompt_agent", ask);
     expect(out).toMatchObject({ submitted: null, timed_out: true, status: "unknown", dispatch: { command_id: "wait-1", state: "unknown" } });
@@ -273,17 +273,17 @@ describe("wait: true timeouts on a bound prompt (frozen review delta)", () => {
     expect(t.prompts()).toEqual(["landed?"]);
   });
 
-  test("herdr_timeout before the prompt left whole fails the call: not working, not in doubt", async () => {
+  test("rex_timeout before the prompt left whole fails the call: not working, not in doubt", async () => {
     const t = setup();
     const lease = await planned(t);
-    t.next["agent.prompt"]!.push(new GatewayError("herdr_timeout", "herdr agent.prompt timed out; the request was not sent whole", { unsent: true }));
+    t.next["agent.prompt"]!.push(new GatewayError("rex_timeout", "rex agent.prompt timed out; the request was not sent whole", { unsent: true }));
     const ask = { target: "worker-a", text: "go", wait: true, timeout_ms: 1000, task: { objective: "demo", id: "build" }, lease, command_id: "wait-3" };
-    await expect(t.g.request("prompt_agent", ask)).rejects.toMatchObject({ code: "herdr_timeout" });
+    await expect(t.g.request("prompt_agent", ask)).rejects.toMatchObject({ code: "rex_timeout" });
     expect(t.coord().objectives.demo.tasks.build).toMatchObject({ status: "queued", binding: null, pending: null, protocol: null });
     expect(await t.g.request("prompt_agent", ask)).toMatchObject({ submitted: true, dispatch: { command_id: "wait-3", state: "delivered" } });
   });
 
-  test("Herdr's own timeout (it took the prompt, the wait ran out) stays delivered and working", async () => {
+  test("Rex's own timeout (it took the prompt, the wait ran out) stays delivered and working", async () => {
     const t = setup();
     const lease = await planned(t);
     t.next["agent.prompt"]!.push(async () => { t.sent.push({ method: "agent.prompt", text: "landed" }); throw new GatewayError("timeout", "wait timed out"); });
@@ -302,8 +302,8 @@ describe("taking over a bound agent (2026-10-07)", () => {
     const old = await planned(t);
     const build = () => t.coord().objectives.demo.tasks.build;
     // The old thread's bound prompt went in doubt.
-    t.next["agent.prompt"]!.push(new GatewayError("herdr_closed", "herdr closed the connection without a response"));
-    await expect(t.g.request("prompt_agent", { target: "worker-a", text: "brief", task: { objective: "demo", id: "build" }, lease: old })).rejects.toMatchObject({ code: "herdr_closed" });
+    t.next["agent.prompt"]!.push(new GatewayError("rex_closed", "rex closed the connection without a response"));
+    await expect(t.g.request("prompt_agent", { target: "worker-a", text: "brief", task: { objective: "demo", id: "build" }, lease: old })).rejects.toMatchObject({ code: "rex_closed" });
     expect(build()).toMatchObject({ status: "queued", protocol: "dispatch_unknown", binding: { generation: 1, prompted_at: null, dispatch: { state: "unknown" } } });
     // A new conversation claims it: held by the old one.
     const fresh: any = await t.g.request("claim_agents", { label: "new chat", targets: ["w1:p1"] });
@@ -374,8 +374,8 @@ describe("binding transitions are notified with the change that made them (froze
   test("a send whose response is lost (dispatch_unknown)", async () => {
     const t = setup();
     const lease = await holding(t);
-    t.next["agent.prompt"]!.push(new GatewayError("herdr_closed", "closed"));
-    await expect(t.g.handle("prompt_agent", { target: "worker-b", text: "take over", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "herdr_closed" });
+    t.next["agent.prompt"]!.push(new GatewayError("rex_closed", "closed"));
+    await expect(t.g.handle("prompt_agent", { target: "worker-b", text: "take over", task: { objective: "demo", id: "build" }, lease })).rejects.toMatchObject({ code: "rex_closed" });
     const told = t.g.state.takeTold() as any[];
     expect(told.map((m) => m.transition?.kind).sort()).toEqual(["dispatch_unknown", "resource_stale"]);
     expectOnce(t, told.filter((m) => m.transition?.kind === "resource_stale"), lease);
@@ -408,7 +408,7 @@ describe("prototype-sensitive ids (frozen review delta)", () => {
     await expect(t.g.handle("coord_report", { token, acquire: ["constructor"] })).rejects.toMatchObject({ code: "invalid_params" });
     expect(Object.keys(t.coord().commands)).toEqual(["safe-1"]);
     // Persisted: a fresh gateway on the same state directory replays it without sending.
-    const reloaded = new Gateway(t.g.cfg, (t.g as any).herdr);
+    const reloaded = new Gateway(t.g.cfg, (t.g as any).rex);
     t.agents[0].agent_status = "idle";
     expect(await reloaded.request("prompt_agent", { ...ask, command_id: "safe-1" })).toMatchObject({ duplicate: true, dispatch: { command_id: "safe-1", state: "delivered" } });
     expect(t.prompts()).toHaveLength(1);

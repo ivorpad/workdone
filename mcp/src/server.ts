@@ -1,4 +1,4 @@
-// Herdr remote MCP server. Listens on loopback only; the OpenAI tunnel client is
+// WorkDone MCP server. Listens on loopback only; the OpenAI tunnel client is
 // the only intended caller. Each tool call becomes one ssh round trip to a machine's gateway.
 
 import { OPENCLAW_PANE } from "../../gateway/state.ts";
@@ -63,7 +63,7 @@ export function createReportSink(events?: Pick<EventsService, "addReports">, fal
 
 export function createEventService(cfg: OvhConfig, call: CallGateway, auth: AuthService, options: Pick<EventsOptions, "sender" | "now" | "random" | "log" | "onSubscribed" | "sources"> = {}): EventsService | undefined {
   if (!cfg.events) return undefined;
-  const unavailable = new Set(["machine_offline", "gateway_unreachable", "herdr_unavailable", "herdr_timeout", "herdr_closed"]);
+  const unavailable = new Set(["machine_offline", "gateway_unreachable", "rex_unavailable", "rex_timeout", "rex_closed"]);
   const gone = new Set(["agent_not_found", "pane_not_found"]);
   return new EventsService({
     ...cfg.events,
@@ -82,7 +82,7 @@ export function createEventService(cfg: OvhConfig, call: CallGateway, auth: Auth
           return checked.ok && Array.isArray((checked.result as any)?.objectives) && (checked.result as any).objectives.some((o: any) => o.id === report.objective || o.objective === report.objective) && await auth.isAuthorized(principal, report.machine);
         }
         // OpenClaw's answer to ask_openclaw has no pane: the gateway wrote it (OPENCLAW_PANE), and no
-        // real Herdr pane can carry that id, so the machine grant decides.
+        // real Rex pane can carry that id, so the machine grant decides.
         if (report.pane_id === OPENCLAW_PANE && report.agent === "openclaw") return await auth.isAuthorized(principal, report.machine);
         const checked = await call(report.machine, "get_agent", { target: report.pane_id });
         if (!checked.ok && unavailable.has(checked.error.code)) throw new Error("Agent authorization is temporarily unavailable.");
@@ -141,7 +141,7 @@ export function createHandler(cfg: OvhConfig, call: CallGateway, onWatch?: (mach
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (url.pathname === "/healthz" && req.method === "GET") {
-      return Response.json({ ok: true, service: "herdr-mcp" });
+      return Response.json({ ok: true, service: "workdone-mcp" });
     }
     const metadataPath = cfg.auth ? new URL(cfg.auth.resource).pathname.replace(/\/$/, "") : "/mcp";
     if (auth && req.method === "GET" && ["/.well-known/oauth-protected-resource", `/.well-known/oauth-protected-resource${metadataPath}`].includes(url.pathname)) {
@@ -236,7 +236,7 @@ export function createEndpoints(cfg: OvhConfig, call: CallGateway, onWatch?: (ma
 }
 
 if (import.meta.main) {
-  const path = process.env.HERDR_MCP_CONFIG ?? "/etc/herdr-mcp/ovh.json";
+  const path = process.env.WORKDONE_MCP_CONFIG ?? "/etc/workdone-mcp/ovh.json";
   const cfg = parseConfig(await Bun.file(path).json());
   inbox.retryWindowS = cfg.link.retryWindowSeconds;
   inbox.idleMs = cfg.link.idleSeconds * 1000;

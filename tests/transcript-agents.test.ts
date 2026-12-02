@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HerdrCall } from "../gateway/config.ts";
+import type { RexCall } from "../gateway/config.ts";
 import {
   CODEX_OPEN_MAX, agentReply, codexCandidates, codexRollouts, codexStats, findCodexReply, findOpencodeReply, findPiReply, findPiSession, openRollouts, piSlug, readOpencode,
   type OpencodeMessage,
@@ -96,7 +96,7 @@ describe("Codex rollouts", () => {
   const now = at(15, 12).getTime();
 
   test("candidates are the files named at or after the start, in that day's folder and the next, newest first, nothing opened", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
     const before = write(root, at(13, 9), "t0", thread("/app", "t0", "OLD"));
     const a = write(root, at(14, 9), "t1", thread("/app", "t1", "A"));
     const b = write(root, at(15, 8), "t2", thread("/app", "t2", "B"));
@@ -108,7 +108,7 @@ describe("Codex rollouts", () => {
     expect(codexStats.opened).toBe(opened);
   });
   test("the newest TUI rollout for the cwd; Desktop, exec and subagent threads are skipped", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
     const mine = write(root, at(15, 10), "mine", thread("/app", "mine", "hello"));
     write(root, at(15, 9), "sub", [meta("/app", { source: { subagent: { other: "guardian" } }, thread_source: "guardian_review" })]);
     write(root, at(15, 8), "desk", [meta("/app", { originator: "Codex Desktop", source: "vscode" })]);
@@ -117,7 +117,7 @@ describe("Codex rollouts", () => {
     expect(codexRollouts([root], "/app", { since: at(15, 0).getTime(), now, max: 5 })).toEqual([{ path: mine, id: "mine" }]);
   });
   test("at most CODEX_OPEN_MAX files are opened, so a thread behind newer ones is not found by cwd", () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
     for (let i = 0; i < 4; i++) write(root, at(15, 11, i), `other${i}`, thread("/elsewhere", `other${i}`, "x"));
     const mine = write(root, at(15, 10), "mine", thread("/app", "mine", "hello"));
     const opened = codexStats.opened;
@@ -127,11 +127,11 @@ describe("Codex rollouts", () => {
     expect(codexRollouts([root], "/app", { since: at(15, 0).getTime(), now, max: 5 })).toEqual([{ path: mine, id: "mine" }]);
   });
   test("Codex's own thread index names the rollout first: no process asked, no candidate opened", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
-    const state = mkdtempSync(join(tmpdir(), "herdr-codex-state-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-codex-state-"));
     write(root, at(15, 11), "newer", thread("/app", "newer", "NEWER"));
     const indexed = write(root, at(15, 10), "indexed", thread("/app", "indexed", "INDEXED"));
-    const dbPath = join(mkdtempSync(join(tmpdir(), "herdr-codex-home-")), "state_5.sqlite");
+    const dbPath = join(mkdtempSync(join(tmpdir(), "workdone-codex-home-")), "state_5.sqlite");
     const db = new Database(dbPath);
     db.run(`CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, source TEXT NOT NULL,
       model_provider TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, sandbox_policy TEXT NOT NULL, approval_mode TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0,
@@ -145,8 +145,8 @@ describe("Codex rollouts", () => {
     const cfg = { ...none, codexSessionRoots: [root], codexStateDb: dbPath, stateDir: state };
     const agent = { pane_id: "w1:p1", agent: "codex", cwd: "/app" };
     const opened = codexStats.opened;
-    const herdr: HerdrCall = async () => { throw new Error("not asked"); };
-    expect(await agentReply(cfg, agent, { herdr })).toMatchObject({ text: "INDEXED", ref: { kind: "codex_rollout", path: indexed, session: "indexed", match: "index" } });
+    const rex: RexCall = async () => { throw new Error("not asked"); };
+    expect(await agentReply(cfg, agent, { rex })).toMatchObject({ text: "INDEXED", ref: { kind: "codex_rollout", path: indexed, session: "indexed", match: "index" } });
     expect(codexStats.opened).toBe(opened);
     expect(JSON.parse(readFileSync(join(state, "codex-rollouts.json"), "utf8"))["w1:p1"]).toMatchObject({ path: indexed, match: "index" });
     // Without the index (null, or an index that knows no thread here) the other rules apply.
@@ -154,14 +154,14 @@ describe("Codex rollouts", () => {
     expect(await agentReply({ ...cfg, stateDir: undefined }, { ...agent, cwd: "/other" }, { since: at(15, 0).toISOString() })).toBeNull();
   });
   test("the rollout the pane's codex process holds open wins, whatever the cwd says", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
-    const state = mkdtempSync(join(tmpdir(), "herdr-codex-state-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-codex-state-"));
     write(root, at(15, 11), "newer", thread("/app", "newer", "NEWER"));
     const held = write(root, at(15, 10), "held", thread("/app", "held", "HELD"));
     // This test process stands in for the pane's codex: it keeps the file open.
     const fd = openSync(held, "r");
     try {
-      const herdr: HerdrCall = async (method, params: any) => {
+      const rex: RexCall = async (method, params: any) => {
         expect(method).toBe("pane.process_info");
         expect(params.pane_id).toBe("w1:p1");
         return { process_info: { pane_id: "w1:p1", shell_pid: 1, foreground_processes: [{ pid: process.pid, name: "codex", argv0: "codex" }] } };
@@ -170,12 +170,12 @@ describe("Codex rollouts", () => {
       expect(openRollouts(process.pid, [root]).map((p) => realpathSync(p))).toEqual([realpathSync(held)]);
       const cfg = { ...none, codexSessionRoots: [root], stateDir: state };
       const agent = { pane_id: "w1:p1", agent: "codex", cwd: "/app" };
-      const first = (await agentReply(cfg, agent, { herdr }))!;
+      const first = (await agentReply(cfg, agent, { rex }))!;
       expect(first).toMatchObject({ text: "HELD", ref: { kind: "codex_rollout", session: "held", match: "pid" } });
       expect(realpathSync(first.ref.path!)).toBe(realpathSync(held));
-      // Cached: the next poll asks Herdr nothing and opens nothing.
+      // Cached: the next poll asks Rex nothing and opens nothing.
       const opened = codexStats.opened;
-      expect(await agentReply(cfg, agent, { herdr: async () => { throw new Error("not asked"); } })).toMatchObject({ text: "HELD", ref: { match: "pid" } });
+      expect(await agentReply(cfg, agent, { rex: async () => { throw new Error("not asked"); } })).toMatchObject({ text: "HELD", ref: { match: "pid" } });
       expect(codexStats.opened).toBe(opened);
       expect(JSON.parse(readFileSync(join(state, "codex-rollouts.json"), "utf8"))).toEqual({ "w1:p1": { path: first.ref.path, id: "held", match: "pid", cwd: "/app" } });
     } finally {
@@ -183,15 +183,15 @@ describe("Codex rollouts", () => {
     }
   });
   test("without a pid the newest rollout for the cwd stands in, marked cwd, and the prompt just sent picks the right thread", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-codex-"));
-    const state = mkdtempSync(join(tmpdir(), "herdr-codex-state-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-codex-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-codex-state-"));
     const older = write(root, at(14, 9), "thread-a", thread("/app", "thread-a", "OK"));
     const newer = write(root, at(15, 9), "thread-b", thread("/app", "thread-b", "done"));
     const cfg = { ...none, codexSessionRoots: [root], stateDir: state };
     const since = at(14, 8).toISOString();
     const agent = { pane_id: "w1:p1", agent: "codex", cwd: "/app" };
-    const herdr: HerdrCall = async () => ({ process_info: { foreground_processes: [{ pid: 999_999, name: "codex" }] } });
-    expect(await agentReply(cfg, agent, { herdr, since })).toMatchObject({ text: "done", ref: { kind: "codex_rollout", path: newer, session: "thread-b", match: "cwd" } });
+    const rex: RexCall = async () => ({ process_info: { foreground_processes: [{ pid: 999_999, name: "codex" }] } });
+    expect(await agentReply(cfg, agent, { rex, since })).toMatchObject({ text: "done", ref: { kind: "codex_rollout", path: newer, session: "thread-b", match: "cwd" } });
     expect(await agentReply(cfg, agent, { since, freshFor: "Reply with OK" })).toMatchObject({
       text: "OK", matches_prompt: true, ref: { path: older, session: "thread-a", match: "cwd" },
     });
@@ -257,7 +257,7 @@ describe("findOpencodeReply", () => {
 
 describe("opencode database", () => {
   test("the newest top-level session for the cwd, read from a WAL database without writing to it", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-oc-"));
+    const dir = mkdtempSync(join(tmpdir(), "workdone-oc-"));
     const f = opencodeDb(dir);
     const old = f.session("/app", 1000);
     f.message(old, 1, { role: "user" }, [said("old prompt")]);
@@ -286,7 +286,7 @@ describe("opencode database", () => {
     f.db.close();
   });
   test("the question tool's questions, with the answers once the owner picked", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-oc-"));
+    const dir = mkdtempSync(join(tmpdir(), "workdone-oc-"));
     const f = opencodeDb(dir);
     const s = f.session("/app", 2000);
     const u = f.message(s, 10, { role: "user" }, [said("ask me which fruit")]);
@@ -345,8 +345,8 @@ describe("pi sessions", () => {
     expect(piSlug("/Users/me/src/relay/.worktrees/x")).toBe("--Users-me-src-relay-.worktrees-x--");
     expect(piSlug("/private/tmp/claude-501/-Users-me/lab")).toBe("--private-tmp-claude-501--Users-me-lab--");
   });
-  test("Herdr's session path when it lies under a pi root, else the newest file in the cwd's folder", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-pi-"));
+  test("Rex's session path when it lies under a pi root, else the newest file in the cwd's folder", async () => {
+    const root = mkdtempSync(join(tmpdir(), "workdone-pi-"));
     const dir = join(root, piSlug("/app"));
     mkdirSync(join(dir, "subagents"), { recursive: true });
     const first = join(dir, "2026-10-15T10-00-00-000Z_aaa111.jsonl");
@@ -358,7 +358,7 @@ describe("pi sessions", () => {
     expect(findPiSession([root], { agent: "pi", cwd: "/app" })).toBe(second);
     expect(findPiSession([root], { agent: "pi", cwd: "/app", agent_session: { kind: "path", value: first } })).toBe(first);
     // A path outside the roots is not followed.
-    const outside = join(mkdtempSync(join(tmpdir(), "herdr-pi-out-")), "x.jsonl");
+    const outside = join(mkdtempSync(join(tmpdir(), "workdone-pi-out-")), "x.jsonl");
     writeFileSync(outside, lines([piUser("secret"), piSay("stop", [piText("nope")])]));
     expect(findPiSession([root], { agent: "pi", cwd: "/app", agent_session: { kind: "path", value: outside } })).toBe(second);
     expect(findPiSession([root], { agent: "pi", cwd: "/app", agent_session: { kind: "path", value: join(root, "..", "x.jsonl") } })).toBe(second);
@@ -372,7 +372,7 @@ describe("pi sessions", () => {
 
 describe("ref for Claude and Cursor", () => {
   test("names the transcript file and the session", async () => {
-    const root = mkdtempSync(join(tmpdir(), "herdr-ref-"));
+    const root = mkdtempSync(join(tmpdir(), "workdone-ref-"));
     const id = "15c598c3-7545-4add-a8cc-4fd01efe6590";
     mkdirSync(join(root, "-app"), { recursive: true });
     const file = join(root, "-app", `${id}.jsonl`);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approveMenus, dialogId, timing } from "../gateway/answer-ops.ts";
 import { menuExcerpt } from "../gateway/attention.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { answerKeys, goAhead, isPermissionDialog, parseDialog } from "../gateway/dialog.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { tryLock } from "../gateway/state-lock.ts";
@@ -275,12 +275,12 @@ describe("goAhead", () => {
 describe("answer_agent and steer_agent", () => {
   timing.key = timing.text = timing.settle = 0;
 
-  // A fake Herdr with one agent whose screen the test sets, recording what was pressed.
+  // A fake Rex with one agent whose screen the test sets, recording what was pressed.
   function setup(kind: string, status: string, first: string, then = "", afterEnter?: string) {
     let shown = first;
     const pressed: string[] = [];
     const agent = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: kind, agent_status: status, cwd: "/srv/allowed/app" };
-    const herdr: HerdrCall = async (method, params: any) => {
+    const rex: RexCall = async (method, params: any) => {
       if (method === "agent.get") return { agent };
       if (method === "agent.read") return { text: shown };
       if (method === "agent.send_keys") pressed.push(...params.keys);
@@ -288,8 +288,8 @@ describe("answer_agent and steer_agent", () => {
       if (method === "agent.send_keys" || method === "pane.send_input") shown = method === "agent.send_keys" && params.keys.includes("enter") && afterEnter !== undefined ? afterEnter : then;
       return {};
     };
-    const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: mkdtempSync(join(tmpdir(), "herdr-ans-")) });
-    return { gw: new Gateway(cfg, herdr), pressed, agent };
+    const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: mkdtempSync(join(tmpdir(), "workdone-ans-")) });
+    return { gw: new Gateway(cfg, rex), pressed, agent };
   }
 
   test("a numbered option is its digit; the result says the menu is gone", async () => {
@@ -341,10 +341,10 @@ describe("answer_agent and steer_agent", () => {
   test("overview and read_agent retain live ANSI selection for OpenCode choices", async () => {
     const raw = openCodePermission(1);
     const t = setup("opencode", "blocked", raw);
-    const original = t.gw.herdr;
-    (t.gw as any).herdr = async (method: string, params: any) => {
+    const original = t.gw.rex;
+    (t.gw as any).rex = async (method: string, params: any) => {
       if (method === "agent.list") return { agents: [t.agent] };
-      // As a live Herdr answers: format decides, strip_ansi changes nothing.
+      // As a live Rex answers: format decides, strip_ansi changes nothing.
       if (method === "agent.read") return { text: params.format === "ansi" ? raw : raw.replace(/\x1b\[[\d;]*m/g, "") };
       return await original(method, params);
     };
@@ -360,10 +360,10 @@ describe("answer_agent and steer_agent", () => {
     const trusting = screen("cursor-start").replace("[q] Quit", "[q] Quit\n  ⏳ Trusting workspace...");
     let reads = 0;
     const t = setup("cursor", "idle", screen("cursor-start"));
-    const herdr = (t.gw as any).herdr;
-    (t.gw as any).herdr = async (method: string, params: any) => {
+    const rex = (t.gw as any).rex;
+    (t.gw as any).rex = async (method: string, params: any) => {
       if (method === "agent.read" && t.pressed.length) return { text: ++reads < 3 ? trusting : screen("cursor-idle") };
-      return herdr(method, params);
+      return rex(method, params);
     };
     const res: any = await t.gw.handle("answer_agent", { target: "w1:p1", option: 1 });
     expect(res.dialog).toBeNull();
@@ -432,7 +432,7 @@ describe("answer_agent and steer_agent", () => {
   });
 
   test("steering never types into a menu, and an idle agent gets a prompt", async () => {
-    // Cursor's approval came up while Herdr still said working: enter would have run the command.
+    // Cursor's approval came up while Rex still said working: enter would have run the command.
     const menu = setup("cursor", "working", screen("cursor-perm"));
     await expect(menu.gw.handle("steer_agent", { target: "w1:p1", text: "stop" })).rejects.toMatchObject({ code: "agent_blocked" });
     expect(menu.pressed).toEqual([]);
@@ -443,7 +443,7 @@ describe("answer_agent and steer_agent", () => {
     expect(res).toMatchObject({ steered: false, prompted: true });
   });
 
-  test("get_agent shows a blocked agent's menu as choices, and a Codex menu Herdr calls idle", async () => {
+  test("get_agent shows a blocked agent's menu as choices, and a Codex menu Rex calls idle", async () => {
     const b = setup("claude", "blocked", screen("claude-perm"));
     const res: any = await b.gw.handle("get_agent", { target: "w1:p1" });
     expect(res).toMatchObject({ attention: "dialog", choices: { multi: false, free_text: false, kind: "permission", go_ahead: 1 } });
@@ -464,7 +464,7 @@ describe("approveMenus", () => {
   function setup(screens: string[], extra: Record<string, unknown> = {}) {
     let at = 0;
     const pressed: string[] = [];
-    const herdr: HerdrCall = async (method, params: any) => {
+    const rex: RexCall = async (method, params: any) => {
       if (method === "agent.get") return { agent: { pane_id: "w1:p1", agent: "codex", agent_status: at < screens.length - 1 ? "blocked" : "idle", cwd: "/srv/allowed/app" } };
       if (method === "agent.read") return { text: screens[at] };
       if (method === "agent.send_keys") {
@@ -473,14 +473,14 @@ describe("approveMenus", () => {
       }
       return {};
     };
-    const state = mkdtempSync(join(tmpdir(), "herdr-go-"));
+    const state = mkdtempSync(join(tmpdir(), "workdone-go-"));
     const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, ...extra });
-    return { cfg, herdr, pressed, state };
+    return { cfg, rex, pressed, state };
   }
 
   test("one menu after another until the agent is ready, each in the audit log", async () => {
     const t = setup([screen("codex-update"), screen("codex-trust"), screen("codex-after-migrate")]);
-    const res = await approveMenus(t.cfg, t.herdr, "w1:p1", "spawn_agent", { waitMs: 0 });
+    const res = await approveMenus(t.cfg, t.rex, "w1:p1", "spawn_agent", { waitMs: 0 });
     expect(t.pressed).toEqual(["2", "1"]);
     expect(res.approved.map((a) => [a.kind, a.option])).toEqual([["notice", "Skip"], ["trust", "Trust and continue"]]);
     expect(res.status).toBe("idle");
@@ -490,21 +490,21 @@ describe("approveMenus", () => {
 
   test("stops at a question, at a menu that stays up, and when kinds leaves it out", async () => {
     const ask = setup([screen("claude-ask"), screen("claude-ask-after")]);
-    expect((await approveMenus(ask.cfg, ask.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(ask.cfg, ask.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(ask.pressed).toEqual([]);
     // Keys that did not take: pressed once, not counted, and the audit log says so.
     const stuck = setup([screen("cursor-write"), screen("cursor-write")]);
-    expect((await approveMenus(stuck.cfg, stuck.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(stuck.cfg, stuck.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(stuck.pressed).toEqual(["y"]);
     expect(JSON.parse(readFileSync(join(stuck.state, "audit.jsonl"), "utf8"))).toMatchObject({ op: "auto_approve", ok: false, args: { option: "Proceed" } });
     const perm = setup([screen("claude-edit"), screen("claude-ask-after")]);
-    expect((await approveMenus(perm.cfg, perm.herdr, "w1:p1", "prompt_agent", { waitMs: 0, kinds: ["trust", "notice"] })).approved).toEqual([]);
+    expect((await approveMenus(perm.cfg, perm.rex, "w1:p1", "prompt_agent", { waitMs: 0, kinds: ["trust", "notice"] })).approved).toEqual([]);
     expect(perm.pressed).toEqual([]);
   });
 
   test("autoApprove false turns it off", async () => {
     const t = setup([screen("claude-ask-rule"), screen("claude-ask-after")], { autoApprove: false });
-    expect(await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null });
+    expect(await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null });
     expect(t.pressed).toEqual([]);
   });
 
@@ -512,10 +512,10 @@ describe("approveMenus", () => {
     const t = setup([screen("claude-ask-rule"), screen("claude-ask-after")]);
     const lock = join(t.state, "answer-w1_p1.lock");
     mkdirSync(lock);
-    expect(await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
+    expect(await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
     expect(t.pressed).toEqual([]);
     utimesSync(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
-    expect(await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
+    expect(await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
     expect(t.pressed).toEqual([]);
     expect(existsSync(lock)).toBe(true);
   });
@@ -527,13 +527,13 @@ describe("approveMenus", () => {
     try {
       utimesSync(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
       for (let attempt = 0; attempt < 2; attempt++) {
-        expect(await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
+        expect(await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null, busy: true });
       }
       expect(t.pressed).toEqual([]);
       expect(existsSync(lock)).toBe(true);
     } finally { release(); }
-    expect((await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toHaveLength(1);
-    expect((await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toHaveLength(1);
+    expect((await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(t.pressed).toEqual(["1"]);
   });
 
@@ -544,8 +544,8 @@ describe("approveMenus", () => {
     expect(await child.exited).toBe(0);
     expect(await new Response(child.stderr).text()).toBe("");
     expect(JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")).pid).toBe(child.pid);
-    expect((await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toHaveLength(1);
-    expect((await approveMenus(t.cfg, t.herdr, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toHaveLength(1);
+    expect((await approveMenus(t.cfg, t.rex, "w1:p1", "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(t.pressed).toEqual(["1"]);
     expect(existsSync(lock)).toBe(false);
   });

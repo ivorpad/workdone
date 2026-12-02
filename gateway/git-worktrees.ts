@@ -1,6 +1,4 @@
-// Herdr's worktree.list and worktree.create done with git itself, for a machine where
-// Ghostty's herdr isn't running (herdr-core.ts falls back to these). The shapes are
-// Herdr's, as its worktree.list answered on OVH on 2026-11-03:
+// Worktrees made, listed and removed with git itself. list_worktrees answers:
 //   {type, source: {repo_key, repo_name, repo_root, source_checkout_path},
 //    worktrees: [{path, branch, is_bare, is_detached, is_prunable, is_linked_worktree, label}]}
 
@@ -49,7 +47,7 @@ export async function listWorktrees(cfg: GatewayConfig, cwd: string) {
   };
 }
 
-// The branch checked out at path, as Herdr makes it: a local branch as it is, one only a
+// The branch checked out at path, as git worktree add makes it: a local branch as it is, one only a
 // remote has tracked from there (git's own guess), and a new one from HEAD.
 export async function addWorktree(cfg: GatewayConfig, cwd: string, branch: string, path: string): Promise<Worktree> {
   const has = async (args: string[]) => (await git(cfg, cwd, args)).exit_code === 0;
@@ -58,4 +56,18 @@ export async function addWorktree(cfg: GatewayConfig, cwd: string, branch: strin
   const res = await git(cfg, cwd, local || remote ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path], 120_000);
   if (res.exit_code !== 0) throw new GatewayError("worktree_failed", res.stderr.trim().slice(-300) || "git worktree add failed");
   return { path, branch, is_bare: false, is_detached: false, is_prunable: false, is_linked_worktree: true, label: basename(path) };
+}
+
+// The linked worktree that holds `dir`, removed with git from its main checkout. Never
+// forced: a worktree with changes or untracked files stays, and git says why.
+export async function removeWorktree(cfg: GatewayConfig, dir: string): Promise<Worktree> {
+  const top = await git(cfg, dir, ["rev-parse", "--show-toplevel"]);
+  if (top.exit_code !== 0) throw new GatewayError("not_a_repo", `${dir} is not in a git worktree`);
+  const path = top.stdout.trim();
+  const { worktrees } = await listWorktrees(cfg, path);
+  const w = worktrees.find((x) => x.path === path);
+  if (!w?.is_linked_worktree) throw new GatewayError("not_a_worktree", `${path} is the repository's main checkout, not a linked worktree`);
+  const res = await git(cfg, worktrees[0]!.path, ["worktree", "remove", path], 60_000);
+  if (res.exit_code !== 0) throw new GatewayError("worktree_failed", res.stderr.trim().slice(-300) || "git worktree remove failed");
+  return w;
 }

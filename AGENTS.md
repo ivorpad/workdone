@@ -1,6 +1,6 @@
 # Agents working in this repo
 
-WorkDone: a ChatGPT MCP server (`mcp/`) that drives Herdr coding agents through a
+WorkDone: a ChatGPT MCP server (`mcp/`) that drives coding agents in Rex panes through a
 per-machine gateway (`gateway/`), plus an OAuth issuer (`issuer/`) and the ChatGPT
 plugins (`plugin/`).
 

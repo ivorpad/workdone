@@ -39,7 +39,7 @@ export const MAX_RECEIPTS = 1000;
 export interface TaskResult { summary: string; commit: string | null; at: string }
 
 // What the gateway knows about the prompt that carried a binding's slice. sending: on its
-// way (prev is what to restore if Herdr refuses it). unknown: the transport failed after
+// way (prev is what to restore if Rex refuses it). unknown: the transport failed after
 // sending, so the worker may or may not have it. Both hold the pane: nothing more is sent
 // to it until a report from that run or the supervisor (coord_update dispatch: delivered
 // or lost) settles it. lost: the supervisor said it never arrived.

@@ -39,9 +39,9 @@ export function inboxView(g: Gateway, limit = 80) {
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-// Herdr's own "done" (finished, not yet looked at) for agents the watcher has no entry for: an
+// The CLI's own "done" (finished, not yet looked at) for agents the watcher has no entry for: an
 // agent nobody watches, or a turn that ended before a watch existed. Not stored: it is read
-// off the live agent each time, and goes away when Herdr marks the agent seen. An entry the
+// off the live agent each time, and goes away when the CLI reports another status. An entry the
 // inbox already holds for that pane at or after the reply stands in for it.
 export function derivedFinished(agents: any[], stored: InboxEntry[], threads: Map<string, string> = new Map()) {
   const out: any[] = [];
@@ -79,9 +79,9 @@ export function consoleOps(g: Gateway): Record<string, Op> {
       ]);
       const errors: Record<string, { code: string; message: string }> = {};
       for (const [name, r] of Object.entries({ supervisor, coord, leases, claims, audit, owed })) if (r.err) errors[name] = r.err;
-      if (owed.v?.herdr_error) errors.owed = { code: owed.v.herdr_error, message: "Work records are available, but their agent status could not be refreshed." };
-      // A Herdr on this machine that did not answer: its agents are missing, not gone.
-      if (overview.unavailable?.length) errors.herdr = { code: "herdr_unavailable", message: overview.unavailable_note ?? `${overview.unavailable.join(", ")} did not answer` };
+      if (owed.v?.rex_error) errors.owed = { code: owed.v.rex_error, message: "Work records are available, but their agent status could not be refreshed." };
+      // A Rex server on this machine that did not answer: its agents are missing, not gone.
+      if (overview.unavailable?.length) errors.rex = { code: "rex_unavailable", message: overview.unavailable_note ?? `${overview.unavailable.join(", ")} did not answer` };
       const inbox = inboxView(g);
       const derived = derivedFinished(overview.agents ?? [], g.state.inbox(), g.leases.labels());
       return {

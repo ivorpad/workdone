@@ -4,16 +4,16 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>dev.ivor.herdr-chatgpt-watcher</string>
+  <string>dev.ivor.workdone-watcher</string>
   <key>ProgramArguments</key>
   <array>
     <string>@BUN@</string>
     <string>--no-env-file</string>
     <string>--no-install</string>
-    <string>@HOME@/.local/libexec/herdr-chatgpt/watcher.ts</string>
+    <string>@HOME@/.local/libexec/workdone/watcher.ts</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>@HOME@/.local/libexec/herdr-chatgpt</string>
+  <string>@HOME@/.local/libexec/workdone</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
@@ -26,6 +26,6 @@
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardErrorPath</key>
-  <string>@HOME@/.local/state/herdr-chatgpt/watcher.log</string>
+  <string>@HOME@/.local/state/workdone/watcher.log</string>
 </dict>
 </plist>

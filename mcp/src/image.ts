@@ -58,7 +58,7 @@ export function registerImage(server: McpServer, machines: string[], defaultMach
     {
       title: "Take a screenshot",
       description:
-        "Capture the main display of a Mac and show it to the owner in this chat; you see it too. Only when the owner asks for a screenshot or to see their screen: it captures whatever is on screen, including other windows and notifications. The file is saved under workdone-screenshots in the machine's first allowed root (the last 20 are kept), so show_image can show it again. Needs a Mac whose gateway runs exec in a Herdr pane; elsewhere it returns capability_disabled. " + SEE_IMAGE,
+        "Capture the main display of a Mac and show it to the owner in this chat; you see it too. Only when the owner asks for a screenshot or to see their screen: it captures whatever is on screen, including other windows and notifications. The file is saved under workdone-screenshots in the machine's first allowed root (the last 20 are kept), so show_image can show it again. Needs a Mac whose gateway runs exec in a Rex pane; elsewhere it returns capability_disabled. " + SEE_IMAGE,
       inputSchema: z.object({
         machine: machine.describe(`Machine to capture (${machines.join(", ")} when this was written; default ${defaultMachine}).`),
       }),
@@ -74,7 +74,7 @@ export function registerImage(server: McpServer, machines: string[], defaultMach
     {
       title: "Record the screen",
       description:
-        "Record a Mac's main display for a few seconds (no sound) and play the clip to the owner in this chat. You get nine frames spread over the clip, in one image, since you can't take video. Only when the owner asks to record or film their screen: it captures whatever is on screen, including other windows and notifications. The clip (MP4) and the frames are saved under workdone-screenshots in the machine's first allowed root; a clip over 3 MB is kept there but not shown. Needs a Mac whose gateway runs exec in a Herdr pane, and ffmpeg there. " + SEE_IMAGE,
+        "Record a Mac's main display for a few seconds (no sound) and play the clip to the owner in this chat. You get nine frames spread over the clip, in one image, since you can't take video. Only when the owner asks to record or film their screen: it captures whatever is on screen, including other windows and notifications. The clip (MP4) and the frames are saved under workdone-screenshots in the machine's first allowed root; a clip over 3 MB is kept there but not shown. Needs a Mac whose gateway runs exec in a Rex pane, and ffmpeg there. " + SEE_IMAGE,
       inputSchema: z.object({
         seconds: z.number().int().min(1).max(30).optional().describe("How long to record, 1 to 30 seconds (default 10)."),
         machine: machine.describe(`Machine to record (${machines.join(", ")} when this was written; default ${defaultMachine}).`),

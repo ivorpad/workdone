@@ -1,15 +1,11 @@
-// exec inside a Herdr pane. The gateway runs as its own ssh login, outside the owner's
+// exec inside a Rex pane. The gateway runs as its own ssh login, outside the owner's
 // desktop session, so it has no keychain (gh's token lives there), no ssh-agent and only
-// a login shell. A Herdr pane is the owner's own interactive zsh in that session: the
+// a login shell. A Rex pane is the owner's own interactive zsh in that session: the
 // same place they would ssh in and type the command.
 //
 // Each call opens a tab in one "workdone exec" workspace, sources the command from a file
 // with its output sent to files, waits for the exit code, reads the output and closes the
-// tab. The workspace stays so the owner can watch.
-//
-// Where Ghostty's herdr isn't running and the native Herdr app is, the app's core runs the
-// command instead (machine.exec, herdr-core.ts): in the same desktop session, through the
-// owner's login, interactive shell, with exact stdout, stderr and exit code (via: "hc").
+// tab. The workspace (a Rex session) stays so the owner can watch.
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -52,35 +48,16 @@ function prune(dir: string) {
 }
 
 export function paneExecOps(g: Gateway): Record<string, Op> {
-  async function viaCore(command: string, stdin: string | undefined, cwd: string, timeoutMs: number, started: number) {
-    const r = await g.herdr("exec.run", { argv: [g.cfg.shell, "-l", "-i", "-c", command], cwd, ...(stdin !== undefined ? { input: stdin } : {}), timeout_ms: timeoutMs });
-    const out = clipOutput(r.stdout, g.cfg.maxOutputBytes);
-    const err = clipOutput(r.stderr, g.cfg.maxOutputBytes);
-    return {
-      cwd,
-      via: "hc",
-      exit_code: r.timed_out ? null : r.code,
-      signal: r.signal ?? null,
-      timed_out: r.timed_out,
-      duration_ms: Date.now() - started,
-      stdout: out.text,
-      stderr: err.text,
-      stdout_truncated: out.truncated || r.truncated,
-      stderr_truncated: err.truncated || r.truncated,
-      ...(r.capped ? { note: "the native Herdr app runs a command for 600 s at most" } : {}),
-    };
-  }
-
-  // The workspace the exec tabs go in: the saved one while Herdr still has it, else a new one.
+  // The workspace the exec tabs go in: the saved one while Rex still has it, else a new one.
   async function workspace(): Promise<string> {
     const saved = g.state.execWorkspace();
     if (saved) {
-      const list = await g.herdr("workspace.list", {}).catch(() => null);
+      const list = await g.rex("workspace.list", {}).catch(() => null);
       if ((list?.workspaces ?? []).some((w: any) => w.workspace_id === saved)) return saved;
     }
-    const res = await g.herdr("workspace.create", { cwd: g.cfg.allowedRoots[0], label: LABEL, focus: false });
+    const res = await g.rex("workspace.create", { cwd: g.cfg.allowedRoots[0], label: LABEL, focus: false });
     const id = res?.workspace?.workspace_id;
-    if (!id) throw new GatewayError("exec_failed", "Herdr did not create the exec workspace");
+    if (!id) throw new GatewayError("exec_failed", "Rex did not create the exec workspace");
     g.state.setExecWorkspace(id);
     return id;
   }
@@ -89,9 +66,6 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
     async exec(params) {
       const { command, stdin, cwd, timeoutMs } = execParams(g.cfg, params, (key) => g.repo(key).path);
       const started = Date.now();
-      // Asked before anything is sent, so a command never runs in both.
-      const pong = await g.herdr("ping", {}, 3000).catch(() => null);
-      if (pong?.herdr_unavailable && pong?.herdr_core) return await viaCore(command, stdin, cwd, timeoutMs, started);
       const dir = resolve(g.cfg.stateDir, "exec", `${started}-${Math.random().toString(36).slice(2, 8)}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const f = (n: string) => resolve(dir, n);
@@ -100,22 +74,22 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
 
       let tabId: string | undefined;
       try {
-        const tab = await g.herdr("tab.create", { workspace_id: await workspace(), cwd, label: "exec", focus: false });
+        const tab = await g.rex("tab.create", { workspace_id: await workspace(), cwd, label: "exec", focus: false });
         tabId = tab?.tab?.tab_id;
         const paneId = tab?.root_pane?.pane_id ?? tab?.pane?.pane_id;
-        if (!tabId || !paneId) throw new GatewayError("exec_failed", "Herdr did not return a pane for the command");
+        if (!tabId || !paneId) throw new GatewayError("exec_failed", "Rex did not return a pane for the command");
         // A leading space keeps it out of zsh history. The subshell is a copy of this
         // interactive shell, so .zshrc's aliases and functions apply, and an `exit` in the
         // command ends only the subshell. The redirections keep the pane's own output
         // (prompt, greetings) out of the result.
         const line = ` ( source ${q(f("cmd.zsh"))} ) <${q(f("in"))} >${q(f("out"))} 2>${q(f("err"))}; print -r -- $? >${q(f("code"))}`;
-        await g.herdr("pane.send_input", { pane_id: paneId, text: line, keys: ["enter"] });
+        await g.rex("pane.send_input", { pane_id: paneId, text: line, keys: ["enter"] });
 
         let timedOut = false;
         while (!existsSync(f("code"))) {
           if (Date.now() - started > timeoutMs) {
             timedOut = true;
-            await g.herdr("pane.send_input", { pane_id: paneId, keys: ["ctrl+c"] }).catch(() => {});
+            await g.rex("pane.send_input", { pane_id: paneId, keys: ["ctrl+c"] }).catch(() => {});
             await Bun.sleep(paneTiming.interrupt);
             break;
           }
@@ -138,13 +112,13 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
           stderr_truncated: err.truncated,
         };
       } finally {
-        if (tabId) await g.herdr("tab.close", { tab_id: tabId }).catch(() => {});
+        if (tabId) await g.rex("tab.close", { tab_id: tabId }).catch(() => {});
         rmSync(dir, { recursive: true, force: true });
       }
     },
 
-    // A pane, not the gateway's own process: the pane's shell descends from the owner's
-    // terminal, which holds macOS Screen Recording permission; an ssh login has none. The
+    // A pane, not the gateway's own process: the pane's shell descends from the Rex server,
+    // which holds macOS Screen Recording permission; an ssh login has none. The
     // file lands in the first allowed root, so show_image and read_file can open it again.
     async screenshot() {
       if (screenCapture.platform !== "darwin") throw new GatewayError("capability_disabled", "screenshots need macOS");
@@ -155,8 +129,7 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
       const file = resolve(dir, `screen-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`);
       const res: any = await ops.exec!({ command: screenCapture.command(file), timeout_ms: 30_000 });
       if (res.exit_code !== 0 || !existsSync(file)) {
-        const who = res.via === "hc" ? "Herdr.app (its core ran the command)" : "The terminal running Herdr";
-        throw new GatewayError("screenshot_failed", `${String(res.stderr ?? "").trim().slice(-300) || "screencapture made no file"}. ${who} needs Screen Recording permission (System Settings > Privacy & Security).`);
+        throw new GatewayError("screenshot_failed", `${String(res.stderr ?? "").trim().slice(-300) || "screencapture made no file"}. The Rex server needs Screen Recording permission (System Settings > Privacy & Security).`);
       }
       prune(dir);
       return await g.handle("read_file", { path: file, as: "image" });
@@ -176,8 +149,7 @@ export function paneExecOps(g: Gateway): Record<string, Op> {
       try {
         const res: any = await ops.exec!({ command: screenCapture.record(mov, mp4, frames, raw), timeout_ms: (raw + 60) * 1000 });
         if (res.exit_code !== 0 || !existsSync(mp4) || !existsSync(frames)) {
-          const who = res.via === "hc" ? "Herdr.app (its core ran the command)" : "The terminal running Herdr";
-          throw new GatewayError("recording_failed", `${String(res.stderr ?? "").trim().slice(-300) || "no recording was made"}. ${who} needs Screen Recording permission (System Settings > Privacy & Security), and ffmpeg must be on its PATH.`);
+          throw new GatewayError("recording_failed", `${String(res.stderr ?? "").trim().slice(-300) || "no recording was made"}. The Rex server needs Screen Recording permission (System Settings > Privacy & Security), and ffmpeg must be on its PATH.`);
         }
       } finally {
         rmSync(mov, { force: true });

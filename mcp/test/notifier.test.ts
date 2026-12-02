@@ -152,7 +152,7 @@ describe("notifier", () => {
 
 describe("offline machines fail fast", () => {
   test("after one failed connect, calls skip ssh until the window passes", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-fake-ssh-"));
+    const dir = mkdtempSync(join(tmpdir(), "workdone-fake-ssh-"));
     const count = join(dir, "count");
     writeFileSync(count, "");
     const fake = join(dir, "ssh");
@@ -171,7 +171,7 @@ describe("offline machines fail fast", () => {
     expect(spawns()).toBe(4);
   });
   test("a connect that fails once and then succeeds is not an outage", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "herdr-fake-ssh-"));
+    const dir = mkdtempSync(join(tmpdir(), "workdone-fake-ssh-"));
     const count = join(dir, "count");
     writeFileSync(count, "");
     const fake = join(dir, "ssh");

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { GatewayError, loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { NEXT, owedDigest } from "../gateway/owed.ts";
 import { FANOUT, TOOLS } from "../mcp/src/tools.ts";
@@ -27,7 +27,7 @@ function setup() {
   const fail: Record<string, string> = {};
   let screen = "";
   let n = 0;
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (fail[method]) throw new GatewayError(fail[method]!, `${method} failed`);
     switch (method) {
       case "agent.list": return { agents: Object.values(panes).filter((p) => p.agent) };
@@ -56,7 +56,7 @@ function setup() {
   const g = new Gateway(loadConfig({
     allowedRoots: ["/srv/allowed"], repos: { app: { path: APP } }, stateDir: state, leases: true,
     transcriptRoots: [state], cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["claude", "codex"],
-  }), herdr);
+  }), rex);
   const write = (file: string, value: unknown) => { mkdirSync(state, { recursive: true }); writeFileSync(join(state, file), JSON.stringify(value)); };
   const entry = (over: Record<string, unknown>) => ({
     id: `in_${Math.random().toString(16).slice(2, 14)}`, kind: "finished", at: ago(60_000), pane_id: "w1:p1", agent: "worker-a", agent_kind: "claude",
@@ -186,12 +186,12 @@ describe("owed_work", () => {
     expect(files.map((f) => { try { return readFileSync(join(t.state, f), "utf8"); } catch { return null; } })).toEqual(before);
   });
 
-  test("when Herdr does not answer, the state still says what is owed", async () => {
+  test("when Rex does not answer, the state still says what is owed", async () => {
     const t = setup();
     t.write("inbox.json", [t.entry({ kind: "result", text: "RESULT done" })]);
-    t.fail["agent.list"] = "herdr_unavailable";
+    t.fail["agent.list"] = "rex_unavailable";
     const out = await t.owed();
-    expect(out.herdr_error).toBe("herdr_unavailable");
+    expect(out.rex_error).toBe("rex_unavailable");
     expect(out.items).toEqual([expect.objectContaining({ pane_id: "w1:p1", state: "unread_result" })]);
   });
 
@@ -250,8 +250,8 @@ describe("spawn leases", () => {
     t.fail["agent.start"] = "agent_start_failed";
     await expect(t.g.request("spawn_agent", { kind: "claude", name: "doomed", repo: "app" })).rejects.toMatchObject({ code: "agent_start_failed" });
     delete t.fail["agent.start"];
-    t.fail["workspace.create"] = "herdr_unavailable";
-    await expect(t.g.request("spawn_agent", { kind: "claude", name: "doomed", repo: "app" })).rejects.toMatchObject({ code: "herdr_unavailable" });
+    t.fail["workspace.create"] = "rex_unavailable";
+    await expect(t.g.request("spawn_agent", { kind: "claude", name: "doomed", repo: "app" })).rejects.toMatchObject({ code: "rex_unavailable" });
     expect(t.g.state.leases()).toEqual({});
   });
 

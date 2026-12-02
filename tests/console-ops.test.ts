@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../gateway/config.ts";
 import { Gateway, stamped } from "../gateway/gateway.ts";
-import { auditDetail } from "../gateway/herdr-gateway.ts";
+import { auditDetail } from "../gateway/workdone-gateway.ts";
 
 // Gateway ops the console uses: an owner's note, lease and audit reads, file claims.
 function setup() {
@@ -13,8 +13,8 @@ function setup() {
   const repo = join(root, "app");
   mkdirSync(join(repo, ".git"), { recursive: true });
   const agents = [{ pane_id: "w1:p1", name: "fixer", agent: "claude", agent_status: "idle", cwd: repo, foreground_cwd: repo }];
-  const herdr = async (method: string) => (method === "agent.list" ? { agents } : {});
-  const gw = new Gateway(loadConfig({ allowedRoots: [root], repos: { app: { path: repo } }, stateDir: state }), herdr);
+  const rex = async (method: string) => (method === "agent.list" ? { agents } : {});
+  const gw = new Gateway(loadConfig({ allowedRoots: [root], repos: { app: { path: repo } }, stateDir: state }), rex);
   const lease = (id: string, label: string, panes: string[]) => {
     mkdirSync(state, { recursive: true });
     const used = new Date().toISOString();
@@ -128,14 +128,14 @@ describe("owner override from the console", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "owner-")));
     const agent = { pane_id: "w1:p1", name: "fixer", agent: "claude", agent_status: "working", cwd: root, foreground_cwd: root };
     const sent: Array<[string, any]> = [];
-    const herdr = async (method: string, params: any) => {
+    const rex = async (method: string, params: any) => {
       sent.push([method, params]);
       if (method === "agent.get") return { agent };
       if (method === "agent.list") return { agents: [agent] };
       if (method === "agent.read") return { read: { text: "" } };
       return {};
     };
-    const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: join(root, "s") }), herdr);
+    const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: join(root, "s") }), rex);
     const used = new Date().toISOString();
     mkdirSync(join(root, "s"), { recursive: true });
     writeFileSync(join(root, "s", "leases.json"), JSON.stringify({ "L-abc12345": { label: "Run watcher", panes: ["w1:p1"], created: used, used } }));

@@ -15,8 +15,8 @@ import { resolve } from "node:path";
 // disposable: panes spawned with disposable: true, which close without the owner's go-ahead.
 export type CreatedKind = "panes" | "tabs" | "workspaces" | "disposable";
 
-// A close WorkDone sent: "closing" from just before the Herdr call until Herdr confirms the
-// target is gone ("closed"). Herdr never reuses a pane or tab ID, so a repeat close that
+// A close WorkDone sent: "closing" from just before the Rex call until Rex confirms the
+// target is gone ("closed"). Rex never reuses a pane or tab ID, so a repeat close that
 // finds the target missing and a record here answers already_closed instead of not found.
 export interface ClosedPane { pane_id: string; terminal_id: string | null; agent: string | null; name: string | null; session: string | null }
 export interface ClosedRecord {
@@ -31,7 +31,7 @@ export interface ClosedRecord {
 // A watched agent, keyed by pane ID. prompt_agent watches one turn: the entry goes
 // once that turn is reported. A managed entry (watch_agent, or an agent started
 // through the bridge) reports every turn and stays until the agent exits.
-// The pane id of a tell from OpenClaw: no Herdr pane stands behind it, the gateway wrote it itself.
+// The pane id of a tell from OpenClaw: no Rex pane stands behind it, the gateway wrote it itself.
 export const OPENCLAW_PANE = "openclaw";
 
 export interface Told {
@@ -89,7 +89,7 @@ export interface Watched {
   // prompt_agent started it without waiting for the answer.
   busy?: boolean;
   prompted_at?: string;
-  // Herdr's state_change_seq when last seen: it moves on every status change, so a
+  // The record's state_change_seq when last seen, where the backend has one: it moves on every status change, so a
   // turn shorter than the poll interval still shows. session is its session ID.
   seq?: number;
   session?: string | null;
@@ -97,7 +97,7 @@ export interface Watched {
   // tell that its decision about it is out of date.
   rev?: string;
   last_event?: { type: string; at: string; excerpt: string | null };
-  // Menu identity, independent of Herdr's status (some permission UIs read idle).
+  // Menu identity, independent of Rex's status (some permission UIs read idle).
   dialog_id?: string;
   // A ChatGPT thread (its lease) prompted or steered this agent and did not wait: the
   // turn's end is that thread's reply, reported once with reply_to so it can be woken.
@@ -187,7 +187,7 @@ export interface ApprovalPolicy {
   watch_since: string;
 }
 
-// What a Herdr agent object says about the fields the watcher compares.
+// What an agent record says about the fields the watcher compares.
 export function seenState(a: any): Pick<Watched, "last_status" | "seq" | "session"> {
   const out: Pick<Watched, "last_status" | "seq" | "session"> = { last_status: a?.agent_status ?? "unknown" };
   if (typeof a?.state_change_seq === "number") out.seq = a.state_change_seq;
@@ -219,7 +219,7 @@ export class StateStore {
   }
 
   // Synchronous state changes and their notifications share one commit. Nested
-  // helpers reuse the transaction. Never hold it over Herdr/network calls.
+  // helpers reuse the transaction. Never hold it over Rex/network calls.
   transaction<T>(fn: () => T): T { return this.locked(fn); }
 
   outbox(): Report[] { return (this.read("outbox.json") as Report[] | undefined) ?? []; }
@@ -438,7 +438,7 @@ export class StateStore {
   }
 
   // After prompt_agent. settled is the agent it returned when it waited for the answer,
-  // else null; agent is what Herdr reported right after the prompt went in. The caller
+  // else null; agent is what Rex reported right after the prompt went in. The caller
   // already has a settled answer, so it is not reported again; a managed agent stays
   // watched either way.
   prompted(paneId: string, info: WatchInfo, agent: any, settled: boolean) {

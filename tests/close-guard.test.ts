@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { GatewayError, loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { closeTiming } from "../gateway/layout-ops.ts";
 import { trackWork } from "../gateway/work.ts";
@@ -16,7 +16,7 @@ closeTiming.ms = 0;
 const RELAY = "/srv/allowed/relay";
 
 function world() {
-  // Herdr's pane records name the agent's CLI, not the agent; agent.list has the names.
+  // Rex's pane records name the agent's CLI, not the agent; agent.list has the names.
   const panes: Record<string, any> = {
     "wKR:p1": { pane_id: "wKR:p1", workspace_id: "wKR", tab_id: "wKR:t1", terminal_id: "term_r1", cwd: RELAY, agent: "codex", agent_status: "idle", agent_session: { kind: "id", value: "s-r1" } },
     "wKV:p1": { pane_id: "wKV:p1", workspace_id: "wKV", tab_id: "wKV:t1", terminal_id: "term_v1", cwd: RELAY, agent: "claude", agent_status: "working", agent_session: { kind: "id", value: "s-v1" } },
@@ -25,21 +25,20 @@ function world() {
   };
   const names: Record<string, string> = { "wKR:p1": "relay-decisions-api-research", "wKV:p1": "decisions" };
   const sent: Array<[string, any]> = [];
-  // before: runs as Herdr gets each call, to change the world under the gateway.
+  // before: runs as Rex gets each call, to change the world under the gateway.
   // close: replaces what a close does. down: every read fails as if the socket were gone.
   const fx = { before: null as null | ((method: string, params: any) => void), close: null as null | ((method: string, params: any) => unknown), down: false };
-  const herdr: HerdrCall = async (method, params: any) => {
-    if (method === "pane.report_metadata") return {};
+  const rex: RexCall = async (method, params: any) => {
     sent.push([method, params]);
     fx.before?.(method, params);
     const read = method.endsWith(".get") || method.endsWith(".list");
-    if (fx.down && read) throw new GatewayError("herdr_unavailable", "herdr socket unavailable");
+    if (fx.down && read) throw new GatewayError("rex_unavailable", "no Rex server is running");
     switch (method) {
       case "pane.get":
         if (!panes[params.pane_id]) throw new GatewayError("pane_not_found", `pane ${params.pane_id} not found`);
         return { pane: { ...panes[params.pane_id] } };
       case "pane.list":
-        return { panes: Object.values(panes).map((p) => ({ ...p })) };
+        return { panes: Object.values(panes).map((p) => ({ ...p, name: names[p.pane_id] ?? null })) };
       case "agent.list":
         return { agents: Object.values(panes).filter((p) => p.agent).map((p) => ({ ...p, name: names[p.pane_id] ?? null })) };
       case "agent.get": {
@@ -65,14 +64,14 @@ function world() {
         return {};
     }
   };
-  return { panes, names, sent, fx, herdr };
+  return { panes, names, sent, fx, rex };
 }
 
 function setup(extra: Record<string, unknown> = {}) {
   const w = world();
-  const state = mkdtempSync(join(tmpdir(), "herdr-close-"));
+  const state = mkdtempSync(join(tmpdir(), "workdone-close-"));
   const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, transcriptRoots: [state], agentKinds: ["claude", "codex"], allowCloseAny: true, ...extra });
-  const gw = new Gateway(cfg, w.herdr);
+  const gw = new Gateway(cfg, w.rex);
   const claim = async (targets: string[], label: string, more: Record<string, unknown> = {}) => ((await gw.request("claim_agents", { label, targets, ...more })) as any).lease as string;
   const closes = () => w.sent.filter(([m]) => m.endsWith(".close"));
   const file = (name: string) => JSON.parse(readFileSync(join(state, name), "utf8"));
@@ -180,8 +179,8 @@ describe("close: the pane changes while close checks it", () => {
   });
 });
 
-describe("close: the outcome comes from Herdr, not from the call", () => {
-  test("Herdr takes the close but the pane stays: not_closed, and nothing is recorded closed", async () => {
+describe("close: the outcome comes from Rex, not from the call", () => {
+  test("Rex takes the close but the pane stays: not_closed, and nothing is recorded closed", async () => {
     const { gw, fx, closes, file } = setup({ allowCloseAny: false });
     const made: any = await gw.handle("create_workspace", { cwd: RELAY });
     const id = made.pane.pane_id;
@@ -192,17 +191,17 @@ describe("close: the outcome comes from Herdr, not from the call", () => {
     expect(file("closed.json")).toEqual([]);
   });
 
-  test("Herdr's answer is lost but the pane closed: closed, verified", async () => {
+  test("Rex's answer is lost but the pane closed: closed, verified", async () => {
     const { gw, panes, fx, claim } = setup();
     const lease = await claim(["wKV:p2"], "tool test");
-    fx.close = () => { delete panes["wKV:p2"]; throw new GatewayError("herdr_timeout", "herdr did not answer"); };
+    fx.close = () => { delete panes["wKV:p2"]; throw new GatewayError("rex_timeout", "rex did not answer"); };
     expect(await gw.request("close", { kind: "pane", id: "wKV:p2", lease, confirm: true })).toMatchObject({ outcome: "closed", verified: true });
   });
 
-  test("nothing can be read back: close_uncertain, and a repeat once Herdr answers says already_closed", async () => {
+  test("nothing can be read back: close_uncertain, and a repeat once Rex answers says already_closed", async () => {
     const { gw, panes, fx, claim, closes, file } = setup();
     const lease = await claim(["wKV:p2"], "tool test");
-    fx.close = () => { delete panes["wKV:p2"]; fx.down = true; throw new GatewayError("herdr_closed", "herdr closed the connection"); };
+    fx.close = () => { delete panes["wKV:p2"]; fx.down = true; throw new GatewayError("rex_closed", "rex closed the connection"); };
     await expect(gw.request("close", { kind: "pane", id: "wKV:p2", lease, confirm: true })).rejects.toMatchObject({ code: "close_uncertain" });
     expect(file("closed.json")).toMatchObject([{ kind: "pane", id: "wKV:p2", status: "closing" }]);
     fx.down = false;

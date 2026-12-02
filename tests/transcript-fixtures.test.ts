@@ -1,6 +1,6 @@
 // The recorded shapes of each agent's transcript store, end to end through agentReply.
 // tests/fixtures/transcripts holds one file per store with the fields the 2026-10-15
-// lab saw (herdr-tui-control.md sections 2 and 4), with invented content: a Codex
+// lab saw (rex-tui-control.md sections 2 and 4), with invented content: a Codex
 // rollout with its injected context, a question and an interrupted turn, plus a
 // `codex exec` thread for the same cwd; opencode's tables as `.schema` prints them,
 // with a question part and a rejected permission; a pi session with a prose question.
@@ -16,7 +16,7 @@ const none = { transcriptRoots: [], cursorTranscriptRoots: [], codexSessionRoots
 const CWD = "/srv/allowed/app";
 
 describe("Codex rollouts on disk", () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-fx-codex-"));
+  const root = mkdtempSync(join(tmpdir(), "workdone-fx-codex-"));
   const place = (day: string, name: string, fixture: string, mtime: number) => {
     mkdirSync(join(root, day), { recursive: true });
     const path = join(root, day, name);
@@ -59,7 +59,7 @@ describe("Codex rollouts on disk", () => {
 });
 
 describe("opencode database on disk", () => {
-  const dir = mkdtempSync(join(tmpdir(), "herdr-fx-oc-"));
+  const dir = mkdtempSync(join(tmpdir(), "workdone-fx-oc-"));
   const path = join(dir, "opencode.db");
   const db = new Database(path);
   db.run("PRAGMA journal_mode = WAL");
@@ -76,7 +76,7 @@ describe("opencode database on disk", () => {
     const reply = await agentReply(cfg, { agent: "opencode", cwd: CWD });
     expect(reply).toMatchObject({ in_reply_to: "Run exactly this shell command: ls -la | head -3", in_progress: null, ended: expect.stringContaining("rejected permission") });
   });
-  test("a session Herdr names by id wins over the cwd", async () => {
+  test("a session Rex names by id wins over the cwd", async () => {
     const reply = await agentReply(cfg, { agent: "opencode", cwd: CWD, agent_session: { kind: "id", value: "ses_old" } });
     expect(reply).toMatchObject({ text: "OLD", in_reply_to: "Say OLD.", at: "2026-10-14T17:46:41.000Z", ref: { session: "ses_old" } });
   });
@@ -94,7 +94,7 @@ describe("opencode database on disk", () => {
 });
 
 describe("pi sessions on disk", () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-fx-pi-"));
+  const root = mkdtempSync(join(tmpdir(), "workdone-fx-pi-"));
   const dir = join(root, piSlug(CWD));
   mkdirSync(dir, { recursive: true });
   const entries = readFileSync(join(fixtures, "pi-session.jsonl"), "utf8").split("\n").filter(Boolean);

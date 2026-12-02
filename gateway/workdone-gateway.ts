@@ -1,18 +1,18 @@
-// Herdr ChatGPT gateway. Runs on the Mac as the forced command of the bridge SSH key.
+// WorkDone gateway. Runs on each machine as the forced command of the bridge SSH key.
 //
 // Protocol: newline-delimited JSON on stdin, one response line per request on stdout.
 //   request:  {"id": "...", "op": "list_agents", "params": {...}}
 //   response: {"id": "...", "ok": true, "result": ...}
 //             {"id": "...", "ok": false, "error": {"code": "...", "message": "..."}}
 //
-// Every operation is a named, typed Herdr socket API call. Nothing here builds a
-// shell command line; raw pane execution is a separate capability, off by default.
+// Every operation is a named, typed call to this machine's Rex server (rex.ts). Nothing
+// here builds a shell command line; raw pane execution is a separate capability, off by default.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { GatewayError, loadConfig, type GatewayConfig } from "./config.ts";
+import { GatewayError, configPath, loadConfig, type GatewayConfig } from "./config.ts";
 import { Gateway } from "./gateway.ts";
-import { gatewayHerdr } from "./both-herdrs.ts";
+import { gatewayRex } from "./rex.ts";
 import { StateStore } from "./state.ts";
 
 // Fields worth keeping in the audit log. Commands are kept in full-ish: with exec
@@ -48,7 +48,7 @@ export function auditDetail(params: Record<string, any>) {
 // A successful request can be a no-op when the notifier already answered. Keep
 // menu identities and the observed outcome without copying reply or menu text.
 export function auditOutcome(op: string, result: any): Record<string, unknown> {
-  // What a close actually took, as Herdr confirmed it: the record a mistaken close is traced by.
+  // What a close actually took, as Rex confirmed it: the record a mistaken close is traced by.
   if (op === "close" && typeof result?.outcome === "string") {
     return { outcome: { result: result.outcome, panes: (Array.isArray(result.panes) ? result.panes : []).slice(0, 20).map((p: any) => ({ pane_id: p?.pane_id ?? null, agent: p?.agent ?? null, name: p?.name ?? null })) } };
   }
@@ -90,10 +90,9 @@ function respond(obj: unknown) {
 }
 
 async function main() {
-  const configPath = process.env.HERDR_GATEWAY_CONFIG ?? resolve(process.env.HOME ?? "/", ".config/herdr-chatgpt/gateway.json");
   let cfg: GatewayConfig;
   try {
-    cfg = loadConfig(JSON.parse(readFileSync(configPath, "utf8")));
+    cfg = loadConfig(JSON.parse(readFileSync(configPath(), "utf8")));
   } catch (err) {
     respond({ id: null, ok: false, error: { code: "config_error", message: (err as Error).message } });
     process.exit(78);
@@ -101,8 +100,7 @@ async function main() {
   if (process.env.SSH_ORIGINAL_COMMAND) {
     audit(cfg, { op: "ssh_command_ignored", ok: true, command: process.env.SSH_ORIGINAL_COMMAND.slice(0, 200) });
   }
-  // Ghostty's herdr and the native Herdr app's core, as one Herdr (herdr-core.ts).
-  const gateway = new Gateway(cfg, gatewayHerdr(cfg));
+  const gateway = new Gateway(cfg, gatewayRex(cfg));
   // Room for a write_file of maxFileBytes after JSON escaping.
   const maxLine = Math.max(256 * 1024, cfg.maxFileBytes * 2 + 64 * 1024);
 

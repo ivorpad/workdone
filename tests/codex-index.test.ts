@@ -17,7 +17,7 @@ CREATE INDEX idx_threads_updated_at ON threads(updated_at DESC, id DESC);`;
 type Row = { id: string; cwd: string; at: number; source?: string; thread_source?: string | null; originator?: string | null; archived?: number; ms?: boolean };
 
 function index(rows: Row[]): string {
-  const dir = mkdtempSync(join(tmpdir(), "herdr-codex-index-"));
+  const dir = mkdtempSync(join(tmpdir(), "workdone-codex-index-"));
   const path = join(dir, "state_5.sqlite");
   const db = new Database(path);
   db.run("PRAGMA journal_mode = WAL");
@@ -79,7 +79,7 @@ describe("Codex thread index", () => {
   test("no index, a file that is not sqlite, or a schema without threads: null, not a throw", () => {
     expect(indexedCodexThreads(null, CWD)).toBeNull();
     expect(indexedCodexThreads("/nonexistent/state_5.sqlite", CWD)).toBeNull();
-    const dir = mkdtempSync(join(tmpdir(), "herdr-codex-index-"));
+    const dir = mkdtempSync(join(tmpdir(), "workdone-codex-index-"));
     writeFileSync(join(dir, "state_5.sqlite"), "not a database");
     expect(indexedCodexThreads(join(dir, "state_5.sqlite"), CWD)).toBeNull();
     const other = new Database(join(dir, "state_6.sqlite"));
@@ -89,7 +89,7 @@ describe("Codex thread index", () => {
   });
 
   test("the newest schema version under the Codex home, from one directory read", () => {
-    const home = mkdtempSync(join(tmpdir(), "herdr-codex-home-"));
+    const home = mkdtempSync(join(tmpdir(), "workdone-codex-home-"));
     expect(findCodexStateDb(home)).toBeNull();
     for (const n of ["state_5.sqlite", "state_5.before-retag-20260723.sqlite", "state_12.sqlite", "state_5.sqlite-wal", "logs_2.sqlite"]) writeFileSync(join(home, n), "");
     expect(findCodexStateDb(home)).toBe(join(home, "state_12.sqlite"));

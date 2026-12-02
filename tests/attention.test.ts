@@ -107,7 +107,7 @@ describe("excerpts", () => {
   });
 });
 
-describe("dialogs Herdr misses", () => {
+describe("dialogs Rex misses", () => {
   const trust = [
     "  ╭" + "─".repeat(60),
     "  │  ⚠ Workspace Trust Required",

@@ -3,12 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { GatewayError, loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { GatewayError, loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
 const SESSION = "0b0f7d3e-1111-4222-8333-944455556666";
 const DIALOG_SCREEN = "line1\nDo you want to proceed?\n1. Yes\n2. No\n";
-// Cursor's first screen in a folder it has not been trusted with; Herdr reads it as idle.
+// Cursor's first screen in a folder it has not been trusted with; Rex reads it as idle.
 const TRUST_SCREEN = [
   "live $ cursor-agent --model grok-4.7-low",
   "  ╭" + "─".repeat(60),
@@ -23,18 +23,13 @@ const TRUST_SCREEN = [
 let screen: string | Error = DIALOG_SCREEN;
 // What a key press does to the fake agent, e.g. close the menu it answered.
 let onKeys: ((keys: string[]) => void) | null = null;
-// What agent.explain answers: Herdr 0.9.1's shape, trimmed to two of its rules.
+// What agent.explain answers (rex.ts): the CLI's records and the foreground program.
 let explained: any = null;
 const EXPLAIN = {
-  agent: "cursor", state: "idle", manifest_source: "remote:/state/cursor.toml", manifest_version: "2026.09.11.1",
-  matched_rule: { id: "live_prompt_box", priority: 950, region: "prompt_box_body", state: "idle" },
-  evaluated_rules: [
-    { id: "live_prompt_box", matched: true, state: "idle", priority: 950, evidence: { regex: ["x".repeat(2000)], region_preview: "→ Plan, search, build anything" } },
-    { id: "generic_permission_prompt", matched: false, state: "blocked", priority: 840, evidence: { contains: ["Run this command?"], region_preview: "y".repeat(2000) } },
-    { id: "osc_title_idle", matched: true, state: "idle", priority: 250, evidence: {} },
-  ],
-  fallback_reason: null, skip_state_update: false, skipped_update_reason: null, screen_detection_skipped: false,
-  visible_blocker: false, visible_idle: true, visible_working: false, warning: null,
+  status: "working", source: "osc7501",
+  root: { state: "working", app: "claude-code", msg: "Running pnpm test", updated_at: "2026-12-02T09:11:13+01:00", kind: null },
+  records: Array.from({ length: 11 }, (_, i) => ({ id: i ? `task/${i}` : null, state: "working", msg: "x".repeat(500) })),
+  foreground: { pid: 42765, name: "2.1.334", argv0: "claude", cwd: "/srv/allowed/app" },
 };
 const CURSOR = "5bada10f-7201-4b25-8616-ec95d6a71501";
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures/screens", `${name}.txt`), "utf8");
@@ -52,20 +47,11 @@ function world() {
     },
   };
   const sent: Array<[string, any]> = [];
-  // Sidebar tokens go here rather than into sent: they are fire-and-forget extras.
-  const reports: any[] = [];
   let n = 0;
-  // Herdr 0.9's session.snapshot; noSnapshot() makes it answer as an older Herdr does.
-  let snapshot = true;
-  const herdr: HerdrCall = async (method, params: any) => {
-    if (method === "pane.report_metadata") {
-      reports.push(params);
-      return { type: "ok" };
-    }
+  const rex: RexCall = async (method, params: any) => {
     sent.push([method, params]);
     switch (method) {
       case "session.snapshot":
-        if (!snapshot) throw new GatewayError("invalid_request", "invalid request: unknown variant `session.snapshot`");
         return {
           type: "session_snapshot",
           snapshot: { version: "0.9.1", protocol: 1, workspaces: [], tabs: [], layouts: [], panes: Object.values(panes), agents: Object.values(panes).filter((p) => p.agent) },
@@ -85,7 +71,7 @@ function world() {
         panes[pane.pane_id] = pane;
         return { workspace: { workspace_id: id, label: params.label }, tab: { tab_id: `${id}:t1`, label: "1" }, root_pane: pane };
       }
-      // Closing removes the panes, as Herdr does: close reads Herdr back to confirm it.
+      // Closing removes the panes, as Rex does: close reads Rex back to confirm it.
       case "pane.close":
         delete panes[params.pane_id];
         return {};
@@ -121,7 +107,7 @@ function world() {
         return {};
     }
   };
-  return { panes, sent, reports, herdr, noSnapshot: () => void (snapshot = false) };
+  return { panes, sent, rex };
 }
 
 function gateway(extra: Record<string, unknown> = {}) {
@@ -130,13 +116,13 @@ function gateway(extra: Record<string, unknown> = {}) {
   explained = EXPLAIN;
   timing.key = timing.text = timing.settle = 0;
   const w = world();
-  const state = mkdtempSync(join(tmpdir(), "herdr-lay-"));
+  const state = mkdtempSync(join(tmpdir(), "workdone-lay-"));
   const cfg = loadConfig({
     allowedRoots: ["/srv/allowed"], repos: { app: { path: "/srv/allowed/app" } }, stateDir: state, transcriptRoots: [state],
     cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["claude", "codex", "cursor"], ...extra,
   });
   const watched = () => JSON.parse(readFileSync(join(state, "watch.json"), "utf8"));
-  return { ...w, state, watched, gw: new Gateway(cfg, w.herdr) };
+  return { ...w, state, watched, gw: new Gateway(cfg, w.rex) };
 }
 
 // A Cursor transcript for the w4:p1 agent, under the folder slug Cursor uses.
@@ -250,26 +236,26 @@ describe("agents", () => {
     expect(sent[0]![1]).toMatchObject({ cwd: "/srv/allowed/app", label: "worker", focus: false });
   });
   test("spawn_agent waits for a new pane's shell before starting the agent", async () => {
-    const { gw, herdr } = gateway();
+    const { gw, rex } = gateway();
     let refusals = 2;
-    const slow: typeof herdr = async (method, params) => {
+    const slow: typeof rex = async (method, params) => {
       if (method === "agent.start" && refusals-- > 0) throw new GatewayError("agent_pane_busy", "agent target pane is not an available shell");
-      return herdr(method, params);
+      return rex(method, params);
     };
     const res: any = await new Gateway(gw.cfg, slow).handle("spawn_agent", { kind: "claude", name: "late", repo: "app" });
     expect(res).toMatchObject({ status: "idle", name: "late" });
-    const never: typeof herdr = async (method, params) => {
+    const never: typeof rex = async (method, params) => {
       if (method === "agent.start") throw new GatewayError("agent_kind_unknown", "no such kind");
-      return herdr(method, params);
+      return rex(method, params);
     };
     await expect(new Gateway(gw.cfg, never).handle("spawn_agent", { kind: "claude", name: "x", repo: "app" })).rejects.toThrow(/the new pane is w9\d:p1/);
   });
-  test("spawn_agent retries the first prompt while Herdr has not registered the agent's name", async () => {
-    const { gw, herdr } = gateway();
+  test("spawn_agent retries the first prompt while Rex has not registered the agent's name", async () => {
+    const { gw, rex } = gateway();
     let refusals = 2;
-    const late: typeof herdr = async (method, params) => {
+    const late: typeof rex = async (method, params) => {
       if (method === "agent.prompt" && refusals-- > 0) throw new GatewayError("agent_not_ready", "agent w9:p1 is not an active named agent");
-      return herdr(method, params);
+      return rex(method, params);
     };
     const res: any = await new Gateway(gw.cfg, late).handle("spawn_agent", { kind: "claude", name: "slow", repo: "app", prompt: "go" });
     expect(res.prompt.submitted).toBe(true);
@@ -280,7 +266,7 @@ describe("agents", () => {
     await expect(gw.handle("spawn_agent", { kind: "claude", name: "w", repo: "app", args: ["--model", "x"] })).rejects.toMatchObject({ code: "capability_disabled" });
   });
   test("prompt_agent with wait returns the reply from the transcript", async () => {
-    const tr = mkdtempSync(join(tmpdir(), "herdr-tr-"));
+    const tr = mkdtempSync(join(tmpdir(), "workdone-tr-"));
     mkdirSync(join(tr, "-srv-allowed-app"));
     const lines = [
       { type: "user", message: { content: "Summarise the change" } },
@@ -376,7 +362,7 @@ describe("cursor and managed agents", () => {
     expect(cursor).toMatchObject({ attention: "question", last_reply: { text: "Editor done.\n\nShould I start the pack assignment?" } });
     expect(res.agents.find((a: any) => a.pane_id === "w1:p1").watch).toBeNull();
   });
-  test("get_agent explain: true adds Herdr's verdict without its rule evidence, and null on an older Herdr", async () => {
+  test("get_agent explain: true adds what Rex knows behind the status, kept small", async () => {
     const { gw, sent, panes } = gateway();
     expect(await gw.handle("get_agent", { target: "w4:p1" })).not.toHaveProperty("explain");
     expect(sent.some(([m]) => m === "agent.explain")).toBe(false);
@@ -384,24 +370,20 @@ describe("cursor and managed agents", () => {
     expect(sent.find(([m]) => m === "agent.explain")?.[1]).toEqual({ target: "w4:p1" });
     expect(res).toMatchObject({ status: "working" });
     expect(res.explain).toEqual({
-      state: "idle",
-      matched_rule: { id: "live_prompt_box", state: "idle", region: "prompt_box_body", priority: 950 },
-      region_preview: "→ Plan, search, build anything",
-      also_matched: ["osc_title_idle (idle)"],
-      visible: { blocker: false, working: false, idle: true },
-      skip_state_update: false, skipped_update_reason: null, fallback_reason: null,
-      screen_detection_skipped: false, screen_detection_skip_reason: null,
-      manifest: "remote:/state/cursor.toml 2026.09.11.1", warning: null,
+      status: "working", source: "osc7501",
+      report: { state: "working", kind: null, app: "claude-code", msg: "Running pnpm test", updated_at: "2026-12-02T09:11:13+01:00" },
+      records: 11,
+      foreground: { pid: 42765, program: "claude", cwd: "/srv/allowed/app" },
     });
     expect(JSON.stringify(res.explain).length).toBeLessThan(1000);
-    explained = new GatewayError("unknown_method", "unknown method agent.explain");
-    expect(await gw.handle("get_agent", { target: "w4:p1", explain: true })).toMatchObject({ status: "working", explain: null, explain_error: "unknown_method" });
+    explained = new GatewayError("rex_error", "no such block");
+    expect(await gw.handle("get_agent", { target: "w4:p1", explain: true })).toMatchObject({ status: "working", explain: null, explain_error: "rex_error" });
     // Scope checks come first: an agent outside the allowed roots is not found, and not explained.
     panes["w2:p1"].agent = "claude";
     await expect(gw.handle("get_agent", { target: "w2:p1", explain: true })).rejects.toMatchObject({ code: "agent_not_found" });
     expect(sent.some(([m, p]) => m === "agent.explain" && p.target === "w2:p1")).toBe(false);
   });
-  test("a dialog Herdr misses stops a prompt before it is typed into the dialog", async () => {
+  test("a dialog Rex misses stops a prompt before it is typed into the dialog", async () => {
     const { gw, panes, sent, state } = gateway({ autoApprove: false });
     panes["w4:p1"].agent_status = "idle";
     screen = TRUST_SCREEN;
@@ -415,7 +397,7 @@ describe("cursor and managed agents", () => {
     expect(res.note).toContain("Do you trust the contents of this directory?");
     expect(res.prompt).toBeUndefined();
   });
-  test("folder trust Herdr misses is given, then the prompt goes in", async () => {
+  test("folder trust Rex misses is given, then the prompt goes in", async () => {
     const { gw, panes, sent } = gateway();
     panes["w4:p1"].agent_status = "idle";
     screen = TRUST_SCREEN;
@@ -435,14 +417,14 @@ describe("cursor and managed agents", () => {
     await expect(gw.handle("prompt_agent", { target: "w4:p1", text: "go" })).rejects.toMatchObject({ code: "agent_blocked" });
   });
   test("prompt_agent and wait_agent wait through a permission, and say what they approved", async () => {
-    const { gw, herdr, panes, state } = gateway();
-    const blocking: HerdrCall = async (method, params: any) => {
+    const { gw, rex, panes, state } = gateway();
+    const blocking: RexCall = async (method, params: any) => {
       if (method === "agent.prompt" && params.wait) {
         Object.assign(panes["w1:p1"], { agent_status: "blocked" });
         screen = fixture("claude-ask-rule");
         return { type: "agent_prompted", agent: { ...panes["w1:p1"] } };
       }
-      return herdr(method, params);
+      return rex(method, params);
     };
     onKeys = () => {
       panes["w1:p1"].agent_status = "working";
@@ -504,56 +486,46 @@ describe("cursor and managed agents", () => {
     await expect(gw.handle("wait_agent", { targets: [] })).rejects.toMatchObject({ code: "invalid_params" });
   });
   test("prompt_agent that runs out of time says the agent is working instead of failing", async () => {
-    const { gw, herdr } = gateway();
+    const { gw, rex } = gateway();
     screen = "ready\n";
-    const slow: HerdrCall = async (method, params: any) => {
+    const slow: RexCall = async (method, params: any) => {
       if (method === "agent.prompt") throw new GatewayError("timeout", "agent wait timed out");
-      return herdr(method, params);
+      return rex(method, params);
     };
     const res: any = await new Gateway(gw.cfg, slow).handle("prompt_agent", { target: "w1:p1", text: "go", wait: true, timeout_ms: 1000 });
     expect(res).toMatchObject({ submitted: true, timed_out: true, status: "working" });
     // Without wait a timeout is a real failure.
     await expect(new Gateway(gw.cfg, slow).handle("prompt_agent", { target: "w1:p1", text: "go" })).rejects.toMatchObject({ code: "timeout" });
   });
-  test("read_agent shows a working agent's visible screen when Herdr refuses scrollback", async () => {
-    const { gw, herdr } = gateway();
-    screen = "Editing src/parser.ts\n";
-    const busy: HerdrCall = async (method, params: any) => {
-      if (method === "agent.read" && params.source !== "visible") throw new GatewayError("agent_not_idle", "agent is working");
-      return herdr(method, params);
-    };
-    const res: any = await new Gateway(gw.cfg, busy).handle("read_agent", { target: "w4:p1" });
-    expect(res).toMatchObject({ source: "visible", text: "Editing src/parser.ts\n" });
-  });
   test("a question stops the wait and stays for the owner", async () => {
-    const { gw, herdr, panes } = gateway();
-    const asking: HerdrCall = async (method, params: any) => {
+    const { gw, rex, panes } = gateway();
+    const asking: RexCall = async (method, params: any) => {
       if (method === "agent.prompt" && params.wait) {
         panes["w1:p1"].agent_status = "blocked";
         screen = fixture("claude-ask");
         return { type: "agent_prompted", agent: { ...panes["w1:p1"] } };
       }
-      return herdr(method, params);
+      return rex(method, params);
     };
     const res: any = await new Gateway(gw.cfg, asking).handle("prompt_agent", { target: "w1:p1", text: "pick one", wait: true });
     expect(res.status).toBe("blocked");
     expect(res.auto_approved).toBeUndefined();
   });
   test("watch_agent and start_agent take a go-ahead that is already up", async () => {
-    const { gw, herdr, panes, sent, watched } = gateway();
-    // Herdr can still say working while Cursor's approval is up.
+    const { gw, rex, panes, sent, watched } = gateway();
+    // Rex can still say working while Cursor's approval is up.
     screen = fixture("cursor-perm");
     onKeys = () => void (screen = fixture("cursor-steer-2"));
     const res: any = await gw.handle("watch_agent", { target: "w4:p1" });
     expect(res).toMatchObject({ watching: true, auto_approved: [{ kind: "permission", option: "Run (once)" }] });
     expect(sent.filter(([m]) => m === "agent.send_keys").map(([, p]) => p.keys)).toEqual([["y"]]);
     // A new agent at folder trust: agent.start gives up waiting for it to be ready.
-    const trust: HerdrCall = async (method, params: any) => {
+    const trust: RexCall = async (method, params: any) => {
       if (method === "agent.start") {
         Object.assign(panes[params.pane_id], { agent: params.kind, name: params.name, agent_status: "idle" });
         throw new GatewayError("agent_not_ready", "agent did not become ready");
       }
-      return herdr(method, params);
+      return rex(method, params);
     };
     screen = TRUST_SCREEN;
     onKeys = () => void (screen = "");
@@ -570,12 +542,12 @@ describe("cursor and managed agents", () => {
     screen = TRUST_SCREEN;
     await expect(gw.handle("prompt_agent", { target: "w1:p1", text: "go" })).rejects.toMatchObject({ code: "agent_blocked" });
     panes["w4:p1"].agent_status = "idle";
-    screen = new Error("herdr_timeout");
-    await expect(gw.handle("prompt_agent", { target: "w4:p1", text: "go" })).rejects.toThrow("herdr_timeout");
+    screen = new Error("rex_timeout");
+    await expect(gw.handle("prompt_agent", { target: "w4:p1", text: "go" })).rejects.toThrow("rex_timeout");
     expect(sent.at(-1)![0]).toBe("agent.read");
   });
   test("a transcript that cannot be read breaks only the reply source", async () => {
-    const { gw, state } = gateway({ transcriptRoots: [mkdtempSync(join(tmpdir(), "herdr-bad-"))] });
+    const { gw, state } = gateway({ transcriptRoots: [mkdtempSync(join(tmpdir(), "workdone-bad-"))] });
     const root = (gw.cfg.transcriptRoots as string[])[0]!;
     mkdirSync(join(root, "-srv-allowed-app", `${SESSION}.jsonl`), { recursive: true });
     expect(await gw.handle("read_agent", { target: "w1:p1", source: "recent" })).toMatchObject({ agent: { pane_id: "w1:p1" } });
@@ -734,10 +706,10 @@ describe("prunable_agents", () => {
     const idle = Bun.spawn(["sleep", "30"]);
     const busy = Bun.spawn(["/bin/sh", "-c", "sleep 30; true"]);
     const shells: Record<string, number> = {};
-    const herdr: HerdrCall = async (method, params: any) =>
-      method === "pane.process_info" ? { process_info: { shell_pid: shells[params.pane_id] } } : w.herdr(method, params);
-    const state = mkdtempSync(join(tmpdir(), "herdr-prune-"));
-    const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, transcriptRoots: [state], agentKinds: ["claude"] }), herdr);
+    const rex: RexCall = async (method, params: any) =>
+      method === "pane.process_info" ? { process_info: { shell_pid: shells[params.pane_id] } } : w.rex(method, params);
+    const state = mkdtempSync(join(tmpdir(), "workdone-prune-"));
+    const gw = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, transcriptRoots: [state], agentKinds: ["claude"] }), rex);
     try {
       const a: any = await gw.handle("create_workspace", { cwd: "/srv/allowed/app" });
       const b: any = await gw.handle("create_workspace", { cwd: "/srv/allowed/app" });
@@ -754,70 +726,14 @@ describe("prunable_agents", () => {
 });
 
 describe("session.snapshot", () => {
-  test("prunable_agents reads agents and panes in one snapshot, and the lists on an older Herdr", async () => {
+  test("prunable_agents reads agents and panes in one snapshot", async () => {
     const { gw, sent } = gateway();
     screen = "All tests pass.\n";
     const res: any = await gw.handle("prunable_agents", {});
     expect(sent.map(([m]) => m).filter((m) => m.endsWith(".list") || m === "session.snapshot")).toEqual(["session.snapshot"]);
-    const old = gateway();
-    old.noSnapshot();
-    screen = "All tests pass.\n";
-    const same: any = await old.gw.handle("prunable_agents", {});
-    expect(old.sent.map(([m]) => m).filter((m) => m.endsWith(".list") || m === "session.snapshot")).toEqual(["session.snapshot", "agent.list", "pane.list"]);
-    // Out-of-scope agents and panes stay out either way.
+    // Out-of-scope agents and panes stay out.
     const ids = (r: any) => [...r.done, ...r.not_done].map((x: any) => x.pane_id).sort();
-    expect(ids(same)).toEqual(ids(res));
     expect(ids(res)).toEqual(["w1:p1", "w4:p1"]);
-  });
-});
-
-describe("sidebar tokens", () => {
-  const tokens = (reports: any[], pane: string) => reports.filter((r) => r.pane_id === pane).map((r) => ({ ...r.tokens, ...(r.ttl_ms ? { ttl_ms: r.ttl_ms } : {}) }));
-
-  test("watched on watch_agent, spawn_agent and start_agent, cleared on stop", async () => {
-    const { gw, reports } = gateway();
-    await gw.handle("watch_agent", { target: "w4:p1" });
-    expect(tokens(reports, "w4:p1")).toEqual([{ workdone: "watched" }]);
-    await gw.handle("watch_agent", { target: "w4:p1", stop: true });
-    expect(tokens(reports, "w4:p1").at(-1)).toEqual({ workdone: null, workdone_note: null });
-    const spawned: any = await gw.handle("spawn_agent", { kind: "claude", name: "worker", repo: "app" });
-    expect(tokens(reports, spawned.pane.pane_id)).toContainEqual({ workdone: "watched" });
-    await gw.handle("start_agent", { pane_id: "w1:p2", kind: "claude", name: "x", watch: false });
-    expect(tokens(reports, "w1:p2")).toEqual([{ workdone: null, workdone_note: null }]);
-    expect(reports.every((r) => r.source === "workdone" && typeof r.seq === "number")).toBe(true);
-    // Later reports carry a larger seq, so Herdr keeps the newest when two cross.
-    expect(reports.map((r) => r.seq)).toEqual([...reports.map((r) => r.seq)].sort((a, b) => a - b));
-  });
-
-  test("an approval shows for a minute; done shows for ten; a prompt clears the note", async () => {
-    const { gw, reports, panes } = gateway();
-    screen = fixture("cursor-perm");
-    onKeys = () => void (screen = fixture("cursor-steer-2"));
-    await gw.handle("watch_agent", { target: "w4:p1" });
-    expect(tokens(reports, "w4:p1").at(-1)).toEqual({ workdone_note: "approved permission: Run (once)", ttl_ms: 60_000 });
-    panes["w4:p1"].agent_status = "working";
-    screen = "All tests pass.\n";
-    await gw.handle("prunable_agents", { min_idle_minutes: 0 });
-    expect(tokens(reports, "w1:p1")).toEqual([{ workdone_note: "done", ttl_ms: 600_000 }]);
-    // Working is not done: its note stays as it was.
-    expect(tokens(reports, "w4:p1").at(-1)).toMatchObject({ workdone_note: "approved permission: Run (once)" });
-    await gw.handle("prompt_agent", { target: "w1:p1", text: "more" });
-    expect(tokens(reports, "w1:p1").at(-1)).toEqual({ workdone_note: null });
-  });
-
-  test("a failing or hanging report fails and slows nothing", async () => {
-    const { gw, herdr } = gateway();
-    for (const broken of [
-      (async () => { throw new GatewayError("herdr_unavailable", "gone"); }) as HerdrCall,
-      (() => { throw new Error("sync"); }) as unknown as HerdrCall,
-      (() => new Promise(() => {})) as HerdrCall,
-    ]) {
-      const call: HerdrCall = (method, params, t) => (method === "pane.report_metadata" ? broken(method, params, t) : herdr(method, params, t));
-      const g = new Gateway(gw.cfg, call);
-      expect(await g.handle("watch_agent", { target: "w4:p1" })).toMatchObject({ watching: true });
-      expect(await g.handle("watch_agent", { target: "w4:p1", stop: true })).toMatchObject({ watching: false });
-      expect(await g.handle("prunable_agents", { min_idle_minutes: 0 })).toHaveProperty("done");
-    }
   });
 });
 

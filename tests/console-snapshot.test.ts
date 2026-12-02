@@ -4,14 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { timing } from "../gateway/answer-ops.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
-import { CONSOLE_READS } from "../gateway/herdr-gateway.ts";
+import { CONSOLE_READS } from "../gateway/workdone-gateway.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-function setup(over: { failHerdr?: (m: string) => boolean } = {}) {
+function setup(over: { failRex?: (m: string) => boolean } = {}) {
   timing.key = timing.text = timing.settle = 0;
   const state = mkdtempSync(join(tmpdir(), "snap-"));
   dirs.push(state);
@@ -20,16 +20,16 @@ function setup(over: { failHerdr?: (m: string) => boolean } = {}) {
     { pane_id: "w1:p2", name: "worker-b", agent: "codex", agent_status: "working", cwd: "/srv/allowed/app", foreground_cwd: "/srv/allowed/app", agent_session: { value: "sb" } },
   ];
   const calls: string[] = [];
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     calls.push(method);
-    if (over.failHerdr?.(method)) throw Object.assign(new Error("herdr down"), { code: "herdr_unavailable" });
+    if (over.failRex?.(method)) throw Object.assign(new Error("rex down"), { code: "rex_unavailable" });
     if (method === "agent.list") return { agents };
     if (method === "agent.get") return { agent: agents.find((a) => a.pane_id === params.target || a.name === params.target) };
     if (method === "pane.get") return { pane: agents.find((a) => a.pane_id === params.pane_id) };
     if (method === "session.snapshot") return { snapshot: { agents, panes: [] } };
     return { read: { text: "" } };
   };
-  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), herdr);
+  const g = new Gateway(loadConfig({ allowedRoots: ["/srv/allowed"], stateDir: state, leases: true }), rex);
   const watch = (entries: Record<string, unknown>) => writeFileSync(join(state, "watch.json"), JSON.stringify(entries));
   const since = () => new Date(Date.now() - 60_000).toISOString();
   return { g, agents, calls, watch, since };
@@ -69,8 +69,8 @@ describe("console_snapshot", () => {
     expect(snap.agents.length).toBe(2);
   });
   test("without the agent list there is nothing to show: that failure is the call's", async () => {
-    const { g } = setup({ failHerdr: (m) => m === "agent.list" });
-    await expect(g.handle("console_snapshot", {})).rejects.toMatchObject({ code: "herdr_unavailable" });
+    const { g } = setup({ failRex: (m) => m === "agent.list" });
+    await expect(g.handle("console_snapshot", {})).rejects.toMatchObject({ code: "rex_unavailable" });
   });
   test("it is read-only and, like the console's other reads, not written to the audit log", () => {
     for (const op of ["console_snapshot", "inbox_list", "lease_list", "claims", "audit_tail", "read_agent"]) expect(CONSOLE_READS.has(op)).toBe(true);
@@ -94,7 +94,7 @@ describe("regression: an agent finishes while no card is awake", () => {
       expect(snap.inbox.unanswered).toBe(1);
     }
   });
-  test("an agent nobody watches that Herdr marks done still shows, as derived, and a dismissal sticks", async () => {
+  test("an agent nobody watches that Rex marks done still shows, as derived, and a dismissal sticks", async () => {
     const { g, agents } = setup();
     agents[1].agent_status = "done";
     let snap: any = await g.handle("console_snapshot", {});

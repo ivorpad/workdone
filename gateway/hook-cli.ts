@@ -13,14 +13,12 @@
 import { dirname, resolve } from "node:path";
 
 const OPS: Record<string, string> = { SessionStart: "hook_hello", UserPromptSubmit: "hook_prompt", Stop: "hook_stop" };
-// Herdr's name for the agent, which the gateway compares with the pane's agent.
+// The agent kind, which the gateway compares with the pane's agent.
 const KINDS = new Set(["claude", "codex"]);
 
-// The pane the hook runs in: Herdr's, else the native Herdr app's terminal as the gateway
-// names it (hc:<address>, herdr-core.ts). hc doesn't pass HERDR_PANE_ID into its terminals.
+// The pane the hook runs in: Rex sets REX_BLOCK in every terminal it opens.
 export function hookPane(env: Record<string, string | undefined> = process.env): string {
-  if (env.HERDR_PANE_ID) return env.HERDR_PANE_ID;
-  return env.HC_TERMINAL_ID ? `hc:${env.HC_TERMINAL_ID}` : "";
+  return env.REX_BLOCK ?? "";
 }
 
 export function hookRequest(event: string, input: any, paneId: string, kind = "claude"): { op: string; params: Record<string, unknown> } | null {
@@ -54,7 +52,7 @@ if (import.meta.main) {
     const paneId = hookPane();
     const req = hookRequest(event, JSON.parse((await Bun.stdin.text()) || "{}"), paneId, process.argv[3] || "claude");
     if (req) {
-      const launcher = process.env.HERDR_GATEWAY_LAUNCHER ?? resolve(dirname(import.meta.path), "herdr-gateway-launcher.sh");
+      const launcher = process.env.WORKDONE_GATEWAY_LAUNCHER ?? resolve(dirname(import.meta.path), "workdone-gateway-launcher.sh");
       const proc = Bun.spawn([launcher], { stdin: new Blob([JSON.stringify({ id: "hook", ...req }) + "\n"]), stdout: "pipe", stderr: "ignore" });
       const out = hookOutput(event, await new Response(proc.stdout).text());
       await proc.exited;

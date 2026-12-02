@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 import { StateStore } from "../gateway/state.ts";
 import { validateState } from "../gateway/state-journal.ts";
@@ -13,13 +13,13 @@ async function delivered() {
   const dir = mkdtempSync(join(tmpdir(), "wd-attempt-integrity-")); dirs.push(dir);
   const agent = { pane_id: "w1:p1", name: "worker", agent: "codex", agent_status: "idle", cwd: dir, agent_session: { value: "session1" }, state_change_seq: 1 };
   const sends: string[] = [];
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     if (method === "agent.list") return { agents: [agent] };
     if (method === "agent.get") return { agent };
     if (method === "agent.prompt") { sends.push(params.text); return { agent }; }
     return { read: { text: "" } };
   };
-  const g = new Gateway(loadConfig({ stateDir: dir, allowedRoots: [dir], leases: true, autoApprove: false }), herdr);
+  const g = new Gateway(loadConfig({ stateDir: dir, allowedRoots: [dir], leases: true, autoApprove: false }), rex);
   const { lease } = await g.request("claim_agents", { label: "Mock supervisor", targets: ["worker"] }) as any;
   await g.request("coord_update", { objective: "demo", title: "Mock objective", lease, tasks: [{ id: "task", title: "Mock task", owner: "worker" }] });
   const params = { target: "worker", text: "Do the slice", task: { objective: "demo", id: "task" }, command_id: "same-command", lease };

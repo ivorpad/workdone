@@ -1,5 +1,5 @@
 {
-  "name": "herdr-chatgpt-mcp",
+  "name": "workdone-mcp",
   "version": "0.1.0",
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",

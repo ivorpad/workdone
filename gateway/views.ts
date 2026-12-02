@@ -1,4 +1,4 @@
-// The subset of Herdr's pane and agent objects the gateway returns.
+// The subset of the pane and agent records (rex-records.ts) the gateway returns.
 
 import type { WatchInfo, Watched } from "./state.ts";
 
@@ -13,20 +13,15 @@ export function agentView(a: any) {
     label: a.label ?? null,
     workspace_id: a.workspace_id,
     tab_id: a.tab_id,
-    // Herdr's counters: completion_seq moves when a turn completes, state_change_seq on
-    // any status change. A change is the reliable sign that something happened; null when Herdr has none.
-    completion_seq: typeof a.completion_seq === "number" ? a.completion_seq : null,
-    state_change_seq: typeof a.state_change_seq === "number" ? a.state_change_seq : null,
-    // The pane Herdr has focused: what the owner sees on that machine's screen.
+    // The pane Rex has focused in its session's active window.
     ...(a.focused ? { focused: true } : {}),
-    ...hcView(a),
+    ...rexView(a),
   };
 }
 
-// A native Herdr app terminal (herdr-core.ts): its address and core, to act on it with hc,
-// and what the agent itself says it is doing.
-function hcView(r: any) {
-  return r?.hc ? { hc: { address: r.hc.address ?? null, core: r.hc.core ?? null, says: r.hc.says ?? null } } : {};
+// What the agent itself says it is doing (its OSC 7501 report), and what a blocked one waits on.
+function rexView(r: any) {
+  return r?.rex?.says || r?.rex?.blocked_on ? { says: r.rex.says ?? null, ...(r.rex.blocked_on ? { blocked_on: r.rex.blocked_on } : {}) } : {};
 }
 
 export function paneView(p: any) {
@@ -40,7 +35,7 @@ export function paneView(p: any) {
     workspace_id: p.workspace_id,
     tab_id: p.tab_id,
     ...(p.focused ? { focused: true } : {}),
-    ...hcView(p),
+    ...rexView(p),
   };
 }
 
@@ -69,14 +64,6 @@ export function watchInfo(a: any): WatchInfo {
   return { name: a.name ?? null, cwd: a.foreground_cwd ?? a.cwd ?? null, kind: a.agent ?? null };
 }
 
-// Which Herdr on the machine did not answer a list (both-herdrs.ts): its agents are missing
-// from it, not gone. Empty when both answered.
-export function unseen(res: any): { unavailable?: string[]; unavailable_note?: string } {
-  const u: string[] = Array.isArray(res?.unavailable) ? res.unavailable.filter((b: unknown) => b === "herdr" || b === "hc") : [];
-  if (!u.length) return {};
-  const say = (b: string) => (b === "hc" ? "the native Herdr app's core (hc) did not answer" : "Ghostty's herdr did not answer");
-  return { unavailable: u, unavailable_note: `${u.map(say).join(" and ")} on this machine, so its agents are missing from this list` };
-}
 
 export function textOf(res: any): string {
   const t = res?.text ?? res?.read?.text;

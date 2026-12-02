@@ -27,13 +27,14 @@ export function gitAgent(extra: Record<string, unknown> = {}) {
   git("commit", "-q", "-m", "first");
   const agent: any = { pane_id: "w1:p1", name: "fixer", agent: "cursor", agent_status: "idle", cwd: repo, agent_session: { kind: "id", value: SESSION }, state_change_seq: 1 };
   const sent: Array<[string, any]> = [];
-  const herdr = async (method: string, params: any) => {
+  const rex = async (method: string, params: any) => {
     sent.push([method, params]);
     if (method === "agent.list") return { agents: agent.gone ? [] : [agent] };
+    if (method === "session.snapshot") return { snapshot: { agents: agent.gone ? [] : [agent], panes: agent.gone ? [] : [agent] } };
     if (method === "agent.get") return { agent };
     if (method === "agent.read" || method === "pane.read") return { read: { text: "" } };
     if (method === "agent.prompt") {
-      if (agent.failPrompt) throw new GatewayError("herdr_error", "prompt refused");
+      if (agent.failPrompt) throw new GatewayError("rex_error", "prompt refused");
       // What the agent's own hooks do as the prompt is submitted (tests/hooks.test.ts).
       await agent.onPrompt?.(params.text);
       agent.agent_status = params.wait ? "idle" : "working";
@@ -42,7 +43,7 @@ export function gitAgent(extra: Record<string, unknown> = {}) {
     }
     return {};
   };
-  const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["cursor"], ...extra }), herdr);
+  const gw = new Gateway(loadConfig({ allowedRoots: [root], stateDir: state, cursorTranscriptRoots: [state], codexSessionRoots: [state], opencodeDb: null, piSessionRoots: [state], agentKinds: ["cursor"], ...extra }), rex);
   const transcript = (answer: string) => {
     const dir = join(state, repo.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, ""), "agent-transcripts", SESSION);
     mkdirSync(dir, { recursive: true });

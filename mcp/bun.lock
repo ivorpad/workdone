@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "herdr-chatgpt-mcp",
+      "name": "workdone-mcp",
       "dependencies": {
         "@modelcontextprotocol/server": "2.0.0",
         "jose": "6.2.12",

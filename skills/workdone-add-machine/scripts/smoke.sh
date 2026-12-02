@@ -1,6 +1,6 @@
 #!/bin/sh
 # End-to-end check of a WorkDone machine, run from the workstation. Goes the way
-# the MCP goes: on OVH, as herdr-mcp, with the machine's forced-command key. For
+# the MCP goes: on OVH, as workdone-mcp, with the machine's forced-command key. For
 # each agent CLI it spawns a disposable agent in ROOT with a one-line prompt,
 # waits, prints the tail of its screen, and closes the pane.
 #
@@ -17,14 +17,14 @@ ovh=${OVH_HOST:-ovh}
 
 # One gateway call: JSON request on stdin, JSON reply on stdout. The request goes over
 # stdin, never into the remote command line, so quotes and $ in it are safe.
-remote='m=$(sudo jq -c --arg n "$1" ".machines[\$n]" /etc/herdr-mcp/ovh.json)
+remote='m=$(sudo jq -c --arg n "$1" ".machines[\$n]" /etc/workdone-mcp/ovh.json)
 [ "$m" != null ] || { echo "{\"ok\":false,\"error\":{\"code\":\"no_machine\"}}"; exit 0; }
 f() { printf %s "$m" | jq -r ".$1"; }
-sudo -u herdr-mcp ssh -T -o BatchMode=yes -i "$(f identityFile)" -o UserKnownHostsFile="$(f knownHostsFile)" -p "$(f port)" "$(f user)@$(f host)"'
+sudo -u workdone-mcp ssh -T -o BatchMode=yes -i "$(f identityFile)" -o UserKnownHostsFile="$(f knownHostsFile)" -p "$(f port)" "$(f user)@$(f host)"'
 call() { printf '%s\n' "$1" | ssh -o BatchMode=yes "$ovh" "bash -c '$remote' _ $name"; }
 
 echo "== bridge_status"
-call '{"id":"s","op":"bridge_status","params":{}}' | jq -c '{ok, herdr: .result.herdr_version, roots: .result.allowed_roots, caps: .result.capabilities, kinds: .result.agent_kinds, error}'
+call '{"id":"s","op":"bridge_status","params":{}}' | jq -c '{ok, rex: .result.rex.version, roots: .result.allowed_roots, caps: .result.capabilities, kinds: .result.agent_kinds, error}'
 
 panes=""
 for kind in "$@"; do

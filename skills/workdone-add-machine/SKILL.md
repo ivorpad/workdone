@@ -1,11 +1,11 @@
 ---
 name: workdone-add-machine
-description: Add a new machine to WorkDone so ChatGPT can run Claude Code and Codex agents on it, wherever the machine lives (an instabox box, a VPS, a cloud VM, a Namespace devbox, a NAS, another Mac). Covers getting a shell on it, Tailscale, sshd, Bun, Herdr as a service, agent sign-ins without printing secrets, add-machine.sh from a clean release worktree, capabilities, a real spawn test through OVH, and adding it to the Mac's Herdr. Use whenever the user wants a new box, machine, server, devbox or "another place for agents" in WorkDone, or says "set it up for workdone", "add this machine", "make the other instabox boxes work like ib1", "add my VPS to herdr", even if they only name one step.
+description: Add a new machine to WorkDone so ChatGPT can run Claude Code and Codex agents on it, wherever the machine lives (an instabox box, a VPS, a cloud VM, a Namespace devbox, a NAS, another Mac). Covers getting a shell on it, Tailscale, sshd, Bun, a Rex server running as the gateway user, agent sign-ins without printing secrets, add-machine.sh from a clean release worktree, capabilities, a real spawn test through OVH, and adding it to the Mac's Rex hosts. Use whenever the user wants a new box, machine, server, devbox or "another place for agents" in WorkDone, or says "set it up for workdone", "add this machine", "make the other instabox boxes work like ib1", "add my VPS to rex", even if they only name one step.
 ---
 
 # Add a WorkDone machine
 
-A WorkDone machine is any computer where the MCP server on OVH can reach, over the tailnet, an ordinary sshd that forces a WorkDone gateway, which talks to a running Herdr server whose panes have signed-in agent CLIs. Every step below exists because skipping it was a real failure once. The order matters: `add-machine.sh` refuses to run until Bun and Herdr are there, and an agent smoke test only means something once the CLIs are signed in.
+A WorkDone machine is any computer where the MCP server on OVH can reach, over the tailnet, an ordinary sshd that forces a WorkDone gateway, which talks to a Rex server running as the same user, whose panes have signed-in agent CLIs. Every step below exists because skipping it was a real failure once. The order matters: `add-machine.sh` expects Bun and a running Rex server, and an agent smoke test only means something once the CLIs are signed in.
 
 The repo is public. Real hosts, IPs, account names and the current machine list are in `.context/machines.md` (gitignored). Read it first, and add the new machine to it at the end. Background lives in `docs/DEPLOYMENT.md` sections 2 and 15 (Phase 13), and 16 (capabilities, agent models).
 
@@ -18,7 +18,7 @@ Ask only what you cannot derive:
 - **Where it lives and how you get a first shell**: `instabox ssh BOX`, `ssh root@IP` from a provider, a devbox CLI, an existing ssh alias. Without a first shell nothing else works.
 - **NAME** for WorkDone: matches `^[a-z][a-z0-9-]{0,15}$`. It shows in `bridge_status` and every tool call. Follow the existing names (see `.context/machines.md`); propose one.
 - **Tailnet hostname**: `workdone-NAME` unless the machine is already on the tailnet.
-- **Herdr label** for the Mac's sidebar (`herdr machine add ... --label`); the user may want a friendlier name than NAME.
+- **Rex label** for the machine in the Mac's Rex hosts (`rex hosts add LABEL ...`); the user may want a friendlier name than NAME.
 - **Work root(s)**: where agents may work. `/data/workspace` on instabox, `~/src` elsewhere.
 - **Capabilities**: they start off. The human decides. Offer "same as the other machines" (check `bridge_status` on them) and say what `allowExec` means: ChatGPT can run anything that user can.
 - **Repos to clone** and which agent CLIs it needs (default: Claude Code and Codex).
@@ -32,7 +32,7 @@ Get a shell as the user the agents will run as (not root; create one with passwo
 - It is not Tailscale SSH. After joining, `tailscale debug prefs | grep RunSSH` must say false. If it says true, the human decides; do not turn it off yourself.
 - Disk: agents plus `node_modules` need several GB in the work root.
 
-On Linux, `scripts/linux-prep.sh ROOT TAILNET_HOSTNAME` does the install part: Bun at `~/.bun/bin/bun`, Tailscale, the work root, Claude Code's first-run settings, a systemd user unit for Herdr with linger, and it prints the Tailscale login link. Pipe it in so nothing needs copying first:
+On Linux, `scripts/linux-prep.sh ROOT TAILNET_HOSTNAME` does the install part: Bun at `~/.bun/bin/bun`, Tailscale, the work root, Claude Code's first-run settings, a check that a Rex server answers (it does not install Rex, see step 2), and it prints the Tailscale login link. Pipe it in so nothing needs copying first:
 
 ```bash
 ssh FIRST_SHELL 'sh -s ROOT workdone-NAME' < skills/workdone-add-machine/scripts/linux-prep.sh
@@ -40,14 +40,14 @@ ssh FIRST_SHELL 'sh -s ROOT workdone-NAME' < skills/workdone-add-machine/scripts
 
 It is safe to rerun. macOS and NAS machines differ; see `references/hosts.md`.
 
-## 2. Herdr, same version as the others
+## 2. Rex server running as the gateway user
 
-Every machine runs the same Herdr version, and the Mac's Herdr talks to each of them over `herdr machine`, so match it rather than taking whatever an installer gives today. Check the version on OVH (`ssh ovh '~/.local/bin/herdr --version'`) and the Mac (`herdr --version`).
+The gateway drives the Rex server of the user it runs as, and never starts one itself (`rex --autostart=false`), so the server must belong to the agent user from step 1 and be running before `add-machine.sh`.
 
-- Linux x86_64: copy OVH's binary and compare checksums. It is about 30 MB; `ssh ovh 'cat ~/.local/bin/herdr' | ssh FIRST_SHELL 'mkdir -p ~/.local/bin && cat > ~/.local/bin/herdr.new && chmod 755 ~/.local/bin/herdr.new && mv ~/.local/bin/herdr.new ~/.local/bin/herdr'`. (`instabox exec --stdin` caps at 1 MB; use `instabox ssh`.) Then rerun `linux-prep.sh` (or `systemctl --user enable --now herdr`): on a fresh machine the first run only wrote the unit, and `restart` alone would not enable it for the next boot.
-- macOS: `brew install herdr`, pinned to the same version.
+- Linux: from the Mac with Rex, `rex server install ssh://HOST --label LABEL --yes`. HOST is anything plain ssh from the Mac reaches as the agent user: the first shell if it is plain ssh, else step 4's alias `workdone-NAME` (then do this step after step 4). It installs Rex in `~/.local/bin` without sudo, runs `rex server install` there (the `rex.socket` user unit plus linger, so the server starts at boot and after an instabox stop), and adds the machine to the Mac's Rex hosts as LABEL. Without `--yes` it asks before each change, and an agent's shell has no terminal to answer on. Do not run it as root: that installs the system package, and the server would not be the gateway user's. (`instabox exec --stdin` caps at 1 MB; use `instabox ssh` for a first shell.)
+- macOS, NAS: `rex server install ssh://` only supports Linux so far; see `references/hosts.md`.
 
-The server has to survive reboots and, on instabox, stops. It also has to start from a login shell so panes get the PATH and env (the unit from `linux-prep.sh` does both). Check `herdr status server` says running and `~/.config/herdr/herdr.sock` exists.
+Check it from the Mac: `ssh HOST '~/.local/bin/rex --autostart=false ls'` lists sessions (none yet is fine) instead of saying no server is running. Compare `~/.local/bin/rex version` with OVH's and tell the user if they differ. `linux-prep.sh` runs the same check when it is rerun.
 
 ## 3. Join the tailnet
 
@@ -85,11 +85,11 @@ Install the CLIs the user wants if missing (`npm i -g @anthropic-ai/claude-code 
 - **Claude Code**: a 1-year `CLAUDE_CODE_OAUTH_TOKEN`. Run `claude setup-token` on the Mac in a detached tmux session, open the printed authorize URL in Chrome (Authorize as the user's account), type the code the page shows back into tmux, then pipe the token from `tmux capture-pane -p -J` through `grep -o 'sk-ant-oat[A-Za-z0-9_-]*'` (not after `tr -d ' \n'`, which glues the next words onto it; the token is 108 characters) into the destination (`instabox vault set CLAUDE_CODE_OAUTH_TOKEN` or the env file). Kill the tmux session afterwards. On instabox the Vault item reaches every box, so make it once; elsewhere reuse the same token (one token served five instabox boxes at once on 2026-10-15). Claude's header then says "Claude API"; billing still goes to the subscription (the token only exists for subscriptions). A per-box `/login` fixes the label but only if the env token is not set.
 - **Claude first-run dialogs**: agents start in panes nobody watches. `~/.claude.json` needs `hasCompletedOnboarding: true` and `~/.claude/settings.json` needs `skipDangerousModePermissionPrompt: true` and `tui: "fullscreen"`, or the agent sits on a login picker, the Bypass Permissions warning, or a renderer offer. `linux-prep.sh` sets them; do it by hand elsewhere. New Claude Code releases add new first-run prompts: the smoke test in step 8 is how you find them.
 - **Codex**: a ChatGPT login cannot be copied (its refresh token rotates). Start `codex login --device-auth` on the machine in the background (`nohup setsid ... > /tmp/codex-login.log 2>&1 &`), open `https://auth.openai.com/codex/device` in Chrome and enter the code. OpenAI asks for the user's passkey; tell them to approve Touch ID in Chrome right away, because the code expires in 15 minutes. `codex login status` should say "Logged in using ChatGPT". Delete the log after.
-- Herdr's environment is fixed at start. After adding env tokens (on instabox, `instabox vault push BOX` first), restart Herdr (no panes yet, so nothing is lost) and confirm the server process has them: `tr '\0' '\n' < /proc/$(pgrep -f '^[^ ]*/herdr server' | head -1)/environ | grep -c '^CLAUDE_CODE_OAUTH_TOKEN='` (count only). The anchored pattern matters: a bare `pgrep -f 'herdr server'` also matches the shell running the check and reports 0.
+- A pane's environment is fixed when the pane opens. Rex starts commands with the login shell's environment, so a token in the login profile (or, on instabox, the Vault file after `instabox vault push BOX`) reaches panes opened after it is there, not panes already open. Close any pane opened before the tokens went in. The smoke test in step 8 opens new panes, and a login picker there means a pane did not get the token.
 
 ## 6. Register with WorkDone
 
-`add-machine.sh` ends by redeploying the MCP to OVH from the tree it runs in. Run it from a clean worktree at the commit OVH runs now, or you ship unreleased code. Find that commit by comparing a file's hash on OVH (`sudo sha256sum /opt/herdr-chatgpt-bridge/mcp/src/watch.html`) with `git show COMMIT:mcp/src/watch.html | shasum -a 256` for recent release commits, and check `.context` and memory for the last deploy.
+`add-machine.sh` ends by redeploying the MCP to OVH from the tree it runs in. Run it from a clean worktree at the commit OVH runs now, or you ship unreleased code. Find that commit by comparing a file's hash on OVH (`sudo sha256sum /opt/workdone/mcp/src/watch.html`) with `git show COMMIT:mcp/src/watch.html | shasum -a 256` for recent release commits, and check `.context` and memory for the last deploy.
 
 ```bash
 repo=$(git rev-parse --show-toplevel); wt=$(mktemp -d)/release-COMMIT
@@ -98,7 +98,7 @@ git -C "$repo" worktree add --detach "$wt" COMMIT
 git -C "$repo" worktree remove "$wt"
 ```
 
-Expect every machine's `bridge_status` line at the end, the new one with all capabilities false. Then `ssh ovh 'systemctl is-active herdr-mcp openai-herdr-tunnel workdone-mcp-bridge'`: three `active` (a herdr-mcp restart can leave its dependents down).
+Expect every machine's `bridge_status` line at the end, the new one with all capabilities false. Then `ssh ovh 'systemctl is-active workdone-mcp workdone-tunnel workdone-mcp-bridge'`: three `active` (a workdone-mcp restart can leave its dependents down).
 
 ## 7. Capabilities
 
@@ -112,16 +112,19 @@ sh skills/workdone-add-machine/scripts/smoke.sh NAME 'ROOT'     # SMOKE_WAIT=60 
 
 A paused instabox box fails every call with `machine_offline`: `instabox resume BOX` first.
 
-It goes through OVH with the machine's own forced key, the same path ChatGPT uses, spawns a disposable Claude and Codex agent, and prints the last lines of each screen. Pass: each ends with `ok-NAME-claude` / `ok-NAME-codex`, and both closes say `"closed":true`. A login picker, a theme or renderer prompt, or the Bypass Permissions warning means step 5 is incomplete: fix the setting, close the pane on the machine with `~/.local/bin/herdr pane close PANE`, and rerun.
+It goes through OVH with the machine's own forced key, the same path ChatGPT uses, spawns a disposable Claude and Codex agent, and prints the last lines of each screen. Pass: each ends with `ok-NAME-claude` / `ok-NAME-codex`, and both closes say `"closed":true`. A login picker, a theme or renderer prompt, or the Bypass Permissions warning means step 5 is incomplete: fix the setting, close the pane on the machine with `~/.local/bin/rex --autostart=false block close -s PANE PANE` (PANE is the `block:…` ID the smoke test printed), and rerun.
 
-## 9. Herdr on the Mac
+## 9. Rex on the Mac
+
+`rex server install ssh://` in step 2 already added the machine to the Mac's Rex hosts. Check, and add it only if it is missing. If step 2 reached it at another address than `workdone-NAME` (a provider IP), `rex hosts remove LABEL` and add it again with the alias:
 
 ```bash
-herdr machine add workdone-NAME --label LABEL
-herdr machine status        # LABEL reachable
+rex hosts list              # LABEL listed
+rex hosts add LABEL ssh://workdone-NAME     # only if it is not
+rex hosts check             # LABEL reachable
 ```
 
-Open Herdr clients connect by themselves. Agents ChatGPT spawns on NAME appear in the sidebar under LABEL, and the other way round.
+The Mac's Rex then reaches the machine by LABEL: `rex -S LABEL ls` lists its sessions, agents ChatGPT spawns on NAME included.
 
 ## 10. Clone repos
 
@@ -130,7 +133,7 @@ Clone into the root over HTTPS with the GitHub token (`git clone https://github.
 ## 11. Record and report
 
 - Add a row to `.context/machines.md`: NAME, label, where it lives, tailnet host and IP, user, root, alias, key file, capabilities, CLIs and how each is signed in, date.
-- ChatGPT's skill text (`plugin/herdr-remote/skills/herdr-remote/SKILL.md`) names the machines. `bridge_status` already lists the new one, so this is optional; if the user wants it named, it ships with the next plugin release (`workdone-release` skill).
+- ChatGPT's skill text (`plugin/workdone/skills/workdone/SKILL.md`) names the machines. `bridge_status` already lists the new one, so this is optional; if the user wants it named, it ships with the next plugin release (`workdone-release` skill).
 - Tell the user: the machine's NAME and label, what the smoke test printed, capabilities, what still needs a human, and anything that will bite later: a box that pauses shows as `machine_offline`, and Tailscale node keys expire unless key expiry is disabled for that device in the admin console.
 
 ## Cloning a finished machine
@@ -139,4 +142,4 @@ A snapshot or image of a working machine carries its identity. Before saving one
 
 ## Removing a machine
 
-Delete `machines.NAME` from `/etc/herdr-mcp/ovh.json` on OVH (back it up), drop its line from `/etc/herdr-mcp/ssh/known_hosts` and its key `id_ed25519_NAME*`, restart `herdr-mcp` and its dependents, `herdr machine remove LABEL` on the Mac, remove the ssh alias, and delete the device in the Tailscale admin. Ask before each irreversible part.
+Delete `machines.NAME` from `/etc/workdone-mcp/ovh.json` on OVH (back it up), drop its line from `/etc/workdone-mcp/ssh/known_hosts` and its key `id_ed25519_NAME*`, restart `workdone-mcp` and its dependents, `rex hosts remove LABEL` on the Mac, remove the ssh alias, and delete the device in the Tailscale admin. Ask before each irreversible part.

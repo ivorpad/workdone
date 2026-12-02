@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalPolicy } from "../gateway/approval-policy.ts";
 import { approveMenus, timing } from "../gateway/answer-ops.ts";
-import { loadConfig, type HerdrCall } from "../gateway/config.ts";
+import { loadConfig, type RexCall } from "../gateway/config.ts";
 import { Gateway } from "../gateway/gateway.ts";
 
 const PANE = "w1:p1";
@@ -19,7 +19,7 @@ timing.key = timing.text = timing.settle = 0;
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
 function setup(extra: Record<string, unknown> = {}) {
-  const stateDir = mkdtempSync(join(tmpdir(), "herdr-approval-"));
+  const stateDir = mkdtempSync(join(tmpdir(), "workdone-approval-"));
   directories.push(stateDir);
   const cfg = loadConfig({ allowedRoots: ["/srv/allowed"], stateDir, ...extra });
   const agent: any = {
@@ -33,7 +33,7 @@ function setup(extra: Record<string, unknown> = {}) {
   let nextStatus = "idle";
   let onRead = () => {};
   const snapshot = () => ({ ...agent, ...(agent.agent_session ? { agent_session: { ...agent.agent_session } } : {}) });
-  const herdr: HerdrCall = async (method, params: any) => {
+  const rex: RexCall = async (method, params: any) => {
     calls.push(method);
     if (method === "agent.get") return { agent: snapshot() };
     if (method === "pane.get") return { pane: snapshot() };
@@ -47,9 +47,9 @@ function setup(extra: Record<string, unknown> = {}) {
     if (method === "pane.send_input") pressed.push(`text:${params.text}`);
     return {};
   };
-  const gw = new Gateway(cfg, herdr);
+  const gw = new Gateway(cfg, rex);
   return {
-    cfg, gw, herdr, agent, pressed, calls, stateDir,
+    cfg, gw, rex, agent, pressed, calls, stateDir,
     setScreen: (text: string, after = "ready", status = "idle") => { shown = text; next = after; nextStatus = status; },
     setOnRead: (fn: () => void) => { onRead = fn; },
     async claim(label = "owner") {
@@ -84,7 +84,7 @@ describe("owner-selected approval policy", () => {
     const t = setup();
     const lease = await t.claim();
     const original = (await t.set(lease, "all_permissions", 300)).policy;
-    const restarted = new Gateway(t.cfg, t.herdr);
+    const restarted = new Gateway(t.cfg, t.rex);
     expect(approvalPolicy(restarted.state, PANE, t.agent)).toEqual(original);
     t.setScreen(permission("git push origin main"));
     const result: any = await restarted.handle("watch_poll", {});
@@ -116,7 +116,7 @@ describe("owner-selected approval policy", () => {
     await t.gw.request("claim_agents", { lease, targets: [PANE] });
     expect(approvalPolicy(t.gw.state, PANE, t.agent)).toBeNull();
     t.setScreen(permission("git push origin main"));
-    expect((await approveMenus(t.cfg, t.herdr, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(t.cfg, t.rex, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(t.pressed).toEqual([]);
     await t.gw.request("release_agents", { lease });
     expect(t.gw.state.leases()[lease]).toBeUndefined();
@@ -143,7 +143,7 @@ describe("owner-selected approval policy", () => {
     t.agent.agent_session.value = "session-2";
     expect(approvalPolicy(t.gw.state, PANE, t.agent)).toBeNull();
     t.setScreen(permission("rm -rf /tmp/obsolete"));
-    expect((await approveMenus(t.cfg, t.herdr, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(t.cfg, t.rex, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     t.agent.agent_session.value = "session-1";
     t.agent.agent = "codex";
     expect(approvalPolicy(t.gw.state, PANE, t.agent)).toBeNull();
@@ -221,7 +221,7 @@ describe("owner-selected approval policy", () => {
     }
     await t.set(lease, "ask");
     t.setScreen(permission());
-    expect(await approveMenus(t.cfg, t.herdr, PANE, "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null });
+    expect(await approveMenus(t.cfg, t.rex, PANE, "watch_poll", { waitMs: 0 })).toEqual({ approved: [], status: null });
     expect(t.pressed).toEqual([]);
     const unleased = setup({ leases: false });
     await expect(unleased.gw.request("set_agent_approval", { target: PANE, mode: "ask", lease: "L-abcdef" })).rejects.toMatchObject({ code: "needs_lease" });
@@ -235,7 +235,7 @@ describe("policy-driven delivery and manual answers", () => {
       const t = setup();
       const lease = await t.claim();
       await t.set(lease, "all_permissions");
-      // No ChatGPT answer_agent call after the prompt appears. Herdr still says idle.
+      // No ChatGPT answer_agent call after the prompt appears. Rex still says idle.
       t.setScreen(permission(command));
       const result: any = await t.gw.handle("watch_poll", {});
       expect(t.pressed).toEqual(["1"]);
@@ -249,7 +249,7 @@ describe("policy-driven delivery and manual answers", () => {
     const lease = await t.claim();
     await t.set(lease, "permissions");
     t.setScreen(permission("git push origin main"));
-    expect((await approveMenus(t.cfg, t.herdr, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
+    expect((await approveMenus(t.cfg, t.rex, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     await expect(t.gw.request("answer_agent", { target: PANE, lease, option: 1 })).rejects.toMatchObject({ code: "needs_confirmation" });
     expect(t.pressed).toEqual([]);
     expect(await t.gw.request("answer_agent", { target: PANE, lease, option: 1, confirm: true })).toMatchObject({ answered: { options: [1] } });
@@ -326,9 +326,9 @@ describe("policy-driven delivery and manual answers", () => {
     const lease = await t.claim();
     await t.set(lease, "ask");
     t.setScreen(permission());
-    const unavailable: HerdrCall = async (method, params, timeoutMs) => {
-      if (method === "agent.get") throw new Error("Herdr unavailable");
-      return await t.herdr(method, params, timeoutMs);
+    const unavailable: RexCall = async (method, params, timeoutMs) => {
+      if (method === "agent.get") throw new Error("Rex unavailable");
+      return await t.rex(method, params, timeoutMs);
     };
     expect((await approveMenus(t.cfg, unavailable, PANE, "watch_poll", { waitMs: 0 })).approved).toEqual([]);
     expect(t.pressed).toEqual([]);

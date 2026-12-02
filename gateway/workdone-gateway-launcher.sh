@@ -1,5 +1,5 @@
 #!/bin/sh
-# Forced command for the herdr-chatgpt bridge key (see authorized_keys).
+# Forced command for the WorkDone bridge key (see authorized_keys).
 # Any command the SSH client asks for arrives in SSH_ORIGINAL_COMMAND and is
 # ignored: this key can only ever speak the JSON gateway protocol on stdin.
 set -eu
@@ -11,8 +11,8 @@ BUN="$HOME/.bun/bin/bun"
 [ -r "$DIR/bun-path" ] && BUN=$(cat "$DIR/bun-path")
 
 export PATH=/usr/bin:/bin
-export HERDR_GATEWAY_CONFIG="${HERDR_GATEWAY_CONFIG:-$HOME/.config/herdr-chatgpt/gateway.json}"
+export WORKDONE_GATEWAY_CONFIG="${WORKDONE_GATEWAY_CONFIG:-$HOME/.config/workdone/gateway.json}"
 
 # Run from the install dir so Bun only sees our bunfig/tsconfig (none), never $HOME's.
 cd "$DIR"
-exec "$BUN" --no-env-file --no-install ./herdr-gateway.ts
+exec "$BUN" --no-env-file --no-install ./workdone-gateway.ts

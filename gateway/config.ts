@@ -14,15 +14,15 @@ function parseTerminalApp(v: unknown): string | null {
   return v;
 }
 
-export const GATEWAY_VERSION = "0.24.0";
+export const GATEWAY_VERSION = "0.25.0";
 
 export const TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,63}$/;
 export const AGENT_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
-// The agent kinds Herdr 0.9.1 can start (herdr agent start --kind), each with the
-// executable that shows it is installed. scripts/agent-models.ts lists models for claude,
-// codex, cursor, opencode and pi; the others start on their own default model.
+// The agent kinds spawn_agent can start, each with the executable that shows it is
+// installed. scripts/agent-models.ts lists models for claude, codex, cursor, opencode and
+// pi; the others start on their own default model.
 // Where agent CLIs install themselves besides the system directories. Only used to see
-// which are installed: Herdr starts them with its own PATH.
+// which are installed: the agent starts in the owner's shell, with its PATH.
 const AGENT_DIRS = ["~/.local/bin", "~/.bun/bin", "~/.opencode/bin", "~/.npm-global/bin", "~/Library/pnpm", "~/.local/share/pnpm", "~/.cargo/bin"];
 export const AGENT_CLIS: Record<string, string> = {
   claude: "claude", codex: "codex", cursor: "cursor-agent", opencode: "opencode", pi: "pi",
@@ -38,7 +38,7 @@ export const ALLOWED_KEYS = new Set([
   "enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "space", "backspace",
   "ctrl+c", "y", "n", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 ]);
-// Any Herdr key name for raw pane input, e.g. ctrl+d, f5, pageup, alt+shift+left.
+// Any Rex key name for raw pane input, e.g. ctrl+d, f5, pageup, alt+shift+left.
 export const KEY_RE = /^[a-z0-9]+(\+[a-z0-9]+){0,3}$/;
 
 export interface RepoConfig {
@@ -47,13 +47,8 @@ export interface RepoConfig {
 }
 
 export interface GatewayConfig {
-  herdrSocketPath: string;
-  // "herdr": false: this machine runs no Ghostty herdr on purpose (both-herdrs.ts), so lists
-  // do not call it missing and its old watches are decided like any gone agent.
-  herdrOff?: boolean;
-  // The native Herdr app's core (herdr-core, hc-socket.ts): a socket path, undefined to find
-  // the default core's on each call, null when "herdrCore": false turns it off.
-  hcSocketPath?: string | null;
+  // The rex CLI (rex.ts). Unset: ~/.local/bin/rex, else the first on extraPath.
+  rexPath: string | null;
   allowedRoots: string[];
   repos: Record<string, RepoConfig>;
   // Where new worktrees go, as <worktreeRoot>/<repo key>/<branch>, inside allowedRoots.
@@ -67,10 +62,10 @@ export interface GatewayConfig {
   // Webhooks send_webhook may call (webhooks.ts), only with allowWebhookSend.
   webhooks: Record<string, WebhookTarget>;
   allowWebhookSend: boolean;
-  // Run exec in a Herdr pane, in the owner's desktop session (keychain, .zshrc, ssh-agent),
+  // Run exec in a Rex pane, in the owner's desktop session (keychain, .zshrc, ssh-agent),
   // instead of as the gateway's own ssh login.
   execInPane: boolean;
-  // The macOS app that hosts Herdr's window, raised by focus: an app name or a path to its .app. Unset: found from the process tree.
+  // The macOS app raised by focus: an app name or a path to its .app. Unset: Rex.
   terminalApp: string | null;
   // Answer menus that only ask for a go-ahead (a permission, folder trust, an update
   // notice) for watched agents and while a tool call waits. On unless set to false.
@@ -112,8 +107,13 @@ export class GatewayError extends Error {
   }
 }
 
-export type HerdrCall = (method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<any>;
+export type RexCall = (method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<any>;
 
+
+// The gateway's config file: WORKDONE_GATEWAY_CONFIG, else ~/.config/workdone/gateway.json.
+export function configPath(): string {
+  return process.env.WORKDONE_GATEWAY_CONFIG ?? resolve(process.env.HOME ?? "/", ".config/workdone/gateway.json");
+}
 
 export function expandHome(p: string): string {
   return p === "~" || p.startsWith("~/") ? resolve(process.env.HOME ?? "/", p.slice(2)) : p;
@@ -219,8 +219,8 @@ export function loadConfig(raw: unknown): GatewayConfig {
   const modelSource = typeof c[modelsKey] === "string" ? JSON.parse(readFileSync(absPath(c[modelsKey], modelsKey), "utf8")) : c[modelsKey];
   const allModels = parseModels(modelSource);
   const extraPath = pathList(c.extraPath, "extraPath");
-  // Without a list in the config, offer the agent CLIs installed here. Herdr starts kind
-  // "cursor" as cursor-agent.
+  // Without a list in the config, offer the agent CLIs installed here. Kind "cursor"
+  // starts as cursor-agent.
   const agentKinds: string[] = Array.isArray(c.agentKinds)
     ? c.agentKinds.filter((k: unknown) => typeof k === "string")
     : Object.entries(AGENT_CLIS).filter(([, exe]) => findExecutable(exe, [...extraPath, ...AGENT_DIRS.map(expandHome)])).map(([kind]) => kind);
@@ -228,9 +228,7 @@ export function loadConfig(raw: unknown): GatewayConfig {
   const agentModels = Object.fromEntries(Object.entries(allModels).filter(([kind]) => agentKinds.includes(kind)));
   const envShell = process.env.SHELL?.startsWith("/") ? process.env.SHELL : "/bin/sh";
   return {
-    herdrSocketPath: expandHome(c.herdrSocketPath ?? "~/.config/herdr/herdr.sock"),
-    herdrOff: c.herdr === false,
-    hcSocketPath: c.herdrCore === false ? null : typeof c.hcSocketPath === "string" ? expandHome(c.hcSocketPath) : undefined,
+    rexPath: c.rexPath == null ? null : absPath(c.rexPath, "rexPath"),
     allowedRoots,
     repos,
     worktreeRoot,
@@ -267,7 +265,7 @@ export function loadConfig(raw: unknown): GatewayConfig {
     maxWaitMs: clampInt(c.maxWaitMs, 1000, 600_000, 110_000),
     maxFileBytes: clampInt(c.maxFileBytes, 1024, 50_000_000, 2_000_000),
     maxOutputBytes: clampInt(c.maxOutputBytes, 1024, 1_000_000, 60_000),
-    stateDir: expandHome(c.stateDir ?? "~/.local/state/herdr-chatgpt"),
+    stateDir: expandHome(c.stateDir ?? "~/.local/state/workdone"),
   };
 }
 
@@ -284,8 +282,8 @@ export function withinRoots(path: string, roots: string[]): boolean {
 // Where a new worktree of a repo goes: <worktreeRoot>/<repo key>/<branch> when that is
 // configured (the key, not the folder name, which two repos can share), else a sibling
 // folder, <repo>.worktrees/<branch>, never inside the repo.
-// Herdr's default (~/.herdr/worktrees) is outside the roots, so an agent started there
-// could not be reached. Refused before anything is created.
+// A worktree outside the roots would hold an agent no call could reach, so that is
+// refused before anything is created.
 export function worktreePath(key: string, repo: RepoConfig, branch: string, cfg: Pick<GatewayConfig, "allowedRoots" | "worktreeRoot">): string {
   const roots = cfg.allowedRoots;
   const p = canonical(cfg.worktreeRoot ? join(cfg.worktreeRoot, key, branch) : join(dirname(repo.path), `${basename(repo.path)}.worktrees`, branch));
@@ -299,7 +297,7 @@ function pathInScope(p: unknown, roots: string[]): boolean {
   return typeof p === "string" && p.startsWith("/") && withinRoots(canonical(p), roots);
 }
 
-// A pane is in scope only when every directory Herdr reports for it is inside an allowed root.
+// A pane is in scope only when every directory Rex reports for it is inside an allowed root.
 export function paneInScope(pane: { cwd?: unknown; foreground_cwd?: unknown }, roots: string[]): boolean {
   const dirs = [pane.cwd, pane.foreground_cwd].filter((d) => d !== undefined && d !== null);
   return dirs.length > 0 && dirs.every((d) => pathInScope(d, roots));

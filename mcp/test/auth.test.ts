@@ -146,7 +146,7 @@ describe("OAuth and Events configuration", () => {
     expect(fallback.events).toBeNull();
   });
   test("native Events requires OAuth and exact callback hosts, independently of phone notifications", () => {
-    const events = { statePath: "/var/lib/herdr-mcp/events.sqlite", callbackHosts: ["callbacks.openai.com"] };
+    const events = { statePath: "/var/lib/workdone-mcp/events.sqlite", callbackHosts: ["callbacks.openai.com"] };
     expect(() => parseConfig({ ssh, events })).toThrow(/OAuth/);
     const enabled = parseConfig({ ssh, auth: config, events });
     expect(enabled.events).toEqual(events);

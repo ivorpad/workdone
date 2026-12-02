@@ -1,11 +1,11 @@
 ---
 name: workdone-link
-description: Talk with a ChatGPT chat that is linked to this agent's Herdr pane through WorkDone, both ways. Use it whenever the user says this agent or pane is linked with ChatGPT, asks you to ask, tell, message or check with ChatGPT (research, a review, a second opinion, a decision), or when a message arrives that comes from ChatGPT ("ChatGPT here…", a WorkDone link, a pasted request from the linked chat). It covers sending with workdone-tell, how the answer comes back, how to answer ChatGPT so your reply reaches it, and how to keep the exchange short and useful.
+description: Talk with a ChatGPT chat that is linked to this agent's Rex pane through WorkDone, both ways. Use it whenever the user says this agent or pane is linked with ChatGPT, asks you to ask, tell, message or check with ChatGPT (research, a review, a second opinion, a decision), or when a message arrives that comes from ChatGPT ("ChatGPT here…", a WorkDone link, a pasted request from the linked chat). It covers sending with workdone-tell, how the answer comes back, how to answer ChatGPT so your reply reaches it, and how to keep the exchange short and useful.
 ---
 
 # WorkDone link: this agent ↔ a ChatGPT chat
 
-The owner can link one of their ChatGPT chats with the Herdr pane you run in. After that:
+The owner can link one of their ChatGPT chats with the Rex pane you run in. After that:
 
 - **ChatGPT → you.** What the chat sends arrives here as an ordinary new message (often shown as pasted text). It usually starts with "ChatGPT here" or describes itself as coming from the linked chat.
 - **You → ChatGPT, as a reply.** When a turn ChatGPT started ends, WorkDone posts your final answer back into the chat by itself. You don't send anything extra.
@@ -15,7 +15,7 @@ It is message passing between two collaborators, not a live call: nothing blocks
 
 ## Sending a message
 
-1. Check you're in a Herdr pane: `echo "$HERDR_PANE_ID"` prints something like `w5M:pA`. In the native Herdr app (hc) it's empty and `echo "$HC_TERMINAL_ID"` prints something like `t6h` instead: your pane ID is then `hc:t6h`. If both are empty, WorkDone can't tell which agent you are; say so and stop.
+1. Check you're in a Rex pane: `echo "$REX_BLOCK"` prints your pane ID, something like `block:01a2…`. If it is empty, WorkDone can't tell which agent you are; say so and stop.
 2. Find the command: `command -v workdone-tell`, or the repo copy at `~/src/tries/2026-09-25-tailscale-chatgpt-mcp/scripts/tell.sh`.
 3. Send **one** self-contained message:
 
@@ -34,8 +34,8 @@ It is message passing between two collaborators, not a live call: nothing blocks
 | Output | Meaning | What to do |
 |---|---|---|
 | `"linked": false` | No ChatGPT chat holds this agent | Only a chat subscribed to `agent.message` gets it. If no answer comes, tell the owner to link one: in ChatGPT, `@WorkDone link this chat with <your pane ID or name> (take it over)`. Then carry on without it. |
-| `not in a Herdr pane` (exit 2) | `$HERDR_PANE_ID` and `$HC_TERMINAL_ID` are unset | You're not running inside Herdr; the link can't work here. |
-| `not_found` | WorkDone can't see this pane | The pane is outside the machine's allowed roots, or Herdr doesn't list it. Say so. |
+| `not in a Rex pane (REX_BLOCK is unset)` (exit 2) | `$REX_BLOCK` is unset | You're not running inside Rex; the link can't work here. |
+| `not_found` | WorkDone can't see this pane | The pane is outside the machine's allowed roots, or Rex doesn't list it. Say so. |
 | queued, but no answer comes | No chat is subscribed to `agent.message` and the linked chat's card isn't open in a browser | Nothing to fix on your side; mention it if the owner is waiting on the answer. |
 
 ## Answering ChatGPT
@@ -67,7 +67,7 @@ WorkDone also enforces some of this: after each wake the chat may send you one m
 The owner says: "You're linked with my ChatGPT chat. Ask it whether we should move the retry logic into the client or keep it in the worker, then do what it says."
 
 ```sh
-echo "$HERDR_PANE_ID"      # w7Q:p2  (empty in hc: echo "$HC_TERMINAL_ID" instead)
+echo "$REX_BLOCK"          # block:01a2…
 workdone-tell "Claude in ~/src/relay here. Question: retries for outbound webhooks live in the worker (src/worker/deliver.ts, exponential backoff, 5 tries). The client (src/client/http.ts) has none. Should retry move into the client, stay in the worker, or both? Constraints: deliveries must not duplicate; the worker already dedupes by event id. Answer with your choice and one paragraph why."
 ```
 

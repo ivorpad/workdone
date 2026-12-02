@@ -4,13 +4,13 @@
 // A family whose newest version is a generation behind its vendor's newest is left out
 // (Codex's gpt-5.5 once gpt-6 is out). Rerun it when a CLI adds models.
 //
-// usage: bun scripts/agent-models.ts [FILE]     (default ~/.config/herdr-chatgpt/agent-models.json)
+// usage: bun scripts/agent-models.ts [FILE]     (default ~/.config/workdone/agent-models.json)
 //   Claude Code: CLAUDE_CODE below, pinned by full ID, with --effort.
 //   Codex: `codex debug models`, with -c model_reasoning_effort.
 //   Cursor: `cursor-agent models`, where the effort is part of the model ID.
 //   OpenCode: `opencode models openrouter`, OpenRouter's ~vendor/family-latest IDs.
 //   pi: `pi --list-models openrouter`, the same IDs, with --thinking where a model thinks.
-// Other CLIs Herdr can start run on their own default model and need no entry.
+// Other CLIs spawn_agent can start run on their own default model and need no entry.
 //
 // A vendor's models go through its own CLI when that CLI is installed: Claude models
 // only in Claude Code, GPT models only in Codex. Without it, the other CLIs offer them.
@@ -232,7 +232,7 @@ function piModels(skip: Set<string>): Record<string, Model> {
 }
 
 function main() {
-  const file = resolve((process.argv[2] ?? "~/.config/herdr-chatgpt/agent-models.json").replace(/^~(?=\/)/, process.env.HOME ?? "~"));
+  const file = resolve((process.argv[2] ?? "~/.config/workdone/agent-models.json").replace(/^~(?=\/)/, process.env.HOME ?? "~"));
   const old: ModelList = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const skip = ownCliVendors();
   const found: ModelList = {

@@ -1,6 +1,6 @@
 # WorkDone in Executor
 
-[Executor](https://executor.sh) keeps the accounts for the services you use and gives any agent one MCP endpoint to reach them. `executor/workdone` is an Executor app that wraps WorkDone's MCP server, so an agent that is not ChatGPT (Claude Code, Codex, Cursor, a cloud agent) can list, start and prompt your Herdr agents through Executor. Executor holds the WorkDone sign-in. The agent only ever holds its own Executor connection.
+[Executor](https://executor.sh) keeps the accounts for the services you use and gives any agent one MCP endpoint to reach them. `executor/workdone` is an Executor app that wraps WorkDone's MCP server, so an agent that is not ChatGPT (Claude Code, Codex, Cursor, a cloud agent) can list, start and prompt your agents through Executor. Executor holds the WorkDone sign-in. The agent only ever holds its own Executor connection.
 
 ## Access levels
 

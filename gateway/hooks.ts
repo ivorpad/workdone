@@ -7,8 +7,8 @@
 // exact final answer for the watcher. Anything the owner types matches no marker and
 // gets nothing. Agents without hooks (Codex, Cursor, pi, opencode) keep the footer.
 //
-// Probed on Claude Code 2.1.308 (2026-10-22): hooks get HERDR_PANE_ID; session_id is
-// Herdr's agent_session.value; a multi-line prompt arrives wrapped in <pasted_content>
+// Probed on Claude Code 2.1.308 (2026-10-22): hooks run in the agent's pane (under Rex,
+// with REX_BLOCK set); session_id is the agent's own session ID; a multi-line prompt arrives wrapped in <pasted_content>
 // lines, a steer collapsed to one line; a steer mid-turn fires UserPromptSubmit with the
 // running turn's prompt_id; Stop carries the same prompt_id as its UserPromptSubmit; a
 // background task that finishes starts a turn whose prompt is <task-notification>.
@@ -22,7 +22,6 @@ import { keepMessage, readMessage } from "./messages.ts";
 import { optStr, str, type Params } from "./params.ts";
 import { seenState } from "./state.ts";
 import { watchInfo } from "./views.ts";
-import { isHcId } from "./hc-records.ts";
 
 // Set by stamped() on the params of a call from outside: who sent the text and the footer
 // it carries, so the send can leave the footer off where a hook will say it instead.
@@ -71,8 +70,8 @@ export interface HookPane {
   last_prompt_at?: string;
   // A marker went unmatched: the hook is not working in this session, so the footer is back until the next hello.
   failed_at?: string;
-  // A native Herdr app terminal (herdr-core.ts): its foreground process when it said hello.
-  // hc knows no sessions, so this session is the terminal's only while that process runs.
+  // The pane's foreground process when it said hello. Rex knows no sessions, so this
+  // session is the pane's only while that process runs.
   pid?: number;
 }
 
@@ -240,9 +239,9 @@ export function hookOps(g: Gateway) {
       const sid = session(params);
       const kind = optStr(params, "kind") ?? "claude";
       const now = Date.now();
-      const pid = isHcId(paneId) ? (await g.herdr("pane.get", { pane_id: paneId }).catch(() => null))?.pane?.hc?.pid : null;
+      const pid = (await g.rex("pane.get", { pane_id: paneId }).catch(() => null))?.pane?.rex?.pid;
       const { h, gone } = g.state.updateHooks((all) => {
-        // Panes quiet this long are closed or idle for good (Herdr never reuses a pane ID).
+        // Panes quiet this long are closed or idle for good (Rex never reuses a block ID).
         const gone = Object.keys(all).filter((p) => p !== paneId && now - Math.max(Date.parse(all[p]!.hello_at), Date.parse(all[p]!.last_prompt_at ?? "") || 0) > STALE_MS);
         for (const p of gone) delete all[p];
         const h = entry(all, paneId, sid, kind, true);
