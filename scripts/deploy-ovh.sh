@@ -52,8 +52,7 @@ sudo ssh-keygen -lf "$key.pub"
 echo "== authorized_keys"
 pub=$(sudo cat "$key.pub")
 if grep -qF "$(echo "$pub" | awk '{print $2}')" ~/.ssh/authorized_keys; then
-  # A line from before the move to Rex forces the old launcher: point it at this one.
-  sh "$stage/scripts/repoint-authorized-key.sh" "$(echo "$pub" | awk '{print $2}')" "$launcher"
+  echo "already authorized"
 else
   cp -p ~/.ssh/authorized_keys ~/.ssh/authorized_keys.bak-"$ts"
   tmp=$(mktemp)

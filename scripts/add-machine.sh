@@ -83,8 +83,6 @@ printf '%s\n' "$pub" > "$tmp"
 line=$(sh "$repo/scripts/render-authorized-key.sh" "$ovh_ip" "$launcher" "$tmp")
 rm -f "$tmp"
 blob=$(printf '%s' "$pub" | awk '{print $2}')
-# A line from before the move to Rex forces the old launcher: point it at this one.
-ssh "$alias" sh -s "$blob" "$launcher" < "$repo/scripts/repoint-authorized-key.sh"
 printf '%s\n' "$line" | ssh "$alias" "if grep -qF '$blob' ~/.ssh/authorized_keys 2>/dev/null; then echo 'already there'; cat >/dev/null
   else install -d -m 700 ~/.ssh; ts=\$(date +%Y%m%d%H%M%S)
     [ -e ~/.ssh/authorized_keys ] && cp -p ~/.ssh/authorized_keys ~/.ssh/authorized_keys.bak-\$ts

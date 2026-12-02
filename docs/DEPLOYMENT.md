@@ -1001,8 +1001,6 @@ Updating:
 | New or changed tools | **[HUMAN]** ChatGPT settings → Plugins → the app → **Manage app** → **Refresh tools**, and open a new chat: open chats keep the old list |
 | Repos and roots | Edit `repos` and `allowedRoots` in `gateway.json`; takes effect from the next call |
 
-Machines set up before Rex: `install-gateway.sh` copies `~/.config/herdr-chatgpt` and `~/.local/state/herdr-chatgpt` into the `workdone` paths and leaves the old ones for rollback. It does not touch `authorized_keys`, whose bridge lines still force the old launcher, so repoint them: `sed -i.bak 's#/libexec/herdr-chatgpt/herdr-gateway-launcher.sh#/libexec/workdone/workdone-gateway-launcher.sh#' ~/.ssh/authorized_keys`.
-
 If a machine sleeps or leaves the tailnet, its calls return `machine_offline` for 60 s and listings do not wait for it.
 
 ---
