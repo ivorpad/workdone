@@ -30,9 +30,6 @@ const shq = (s: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.repla
 const TERMINAL = "com.superlogical.terminal";
 const SETTLED = new Set(["idle", "done", "blocked"]);
 
-// Rex key names for the ones WorkDone takes: Rex says escape where WorkDone says esc.
-const KEY_NAMES: Record<string, string> = { esc: "escape" };
-const rexKey = (k: string) => KEY_NAMES[k] ?? k;
 
 export interface RexOpts {
   // The rex binary, for the event stream (rexCli has its own).
@@ -144,7 +141,7 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
     }
   };
   const keys = async (block: string, ks: string[]) => {
-    for (const k of ks) await run(["send-key", "-s", block, "-b", block, rexKey(k)]);
+    for (const k of ks) await run(["send-key", "-s", block, "-b", block, k]);
   };
   // Text as typed, or as one bracketed paste when it has a line break, so a prompt's
   // lines are not sent one by one.
@@ -320,14 +317,41 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
         await waitShell(block);
         return { type: "pane_split", pane: await one(block, "pane") };
       }
+      // Beside the focused pane of a tab in its own workspace; or alone in a new tab (in any
+      // workspace) or a new workspace. Rex moves the block itself, so its ID stays.
       case "pane.move": {
         const id = paneId(params);
+        const at = await one(id, "pane");
+        const from = at.workspace_id;
         const d = (params.destination ?? {}) as Record<string, unknown>;
-        const to = d.pane_id ?? d.target_pane_id;
-        if (!isRexId(to)) throw new GatewayError("invalid_params", "destination.pane_id must be a Rex block ID");
-        const dir = typeof d.direction === "string" ? ({ down: "below", up: "above" } as Record<string, string>)[d.direction] ?? d.direction : "right";
-        await run(["move", "-s", id, id, dir, to]);
-        return { type: "pane_moved", pane: await one(id, "pane") };
+        const label = typeof d.label === "string" && d.label ? d.label : "workdone";
+        // A new window in the pane's workspace holding only it: a shell to anchor it, then that shell closed.
+        const alone = async () => {
+          const r = json(await run(["window", "new", label, "-s", from, "--focus=false", "--json"], { timeoutMs: 30_000 }));
+          const shell = created(r);
+          await api("session.move_block", { block_id: id, anchor_block_id: shell }, from);
+          await run(["block", "close", "-s", shell, shell]);
+          return r.window_id as string;
+        };
+        if (d.type === "tab") {
+          const win = (await api("session.view", {}, from))?.windows?.find((w: any) => w.window_id === d.tab_id);
+          if (!win) throw new GatewayError("unsupported", `tab ${String(d.tab_id)} is not in the pane's workspace: Rex moves a pane beside another only within one workspace (move it to=new_tab with that workspace_id instead)`);
+          const anchor = win.focused_block_id ?? win.layers?.[0]?.blocks?.[0]?.block_id;
+          if (!isRexId(anchor)) throw new GatewayError("tab_not_found", `tab ${String(d.tab_id)} has no pane to move beside`);
+          await api("session.move_block", { block_id: id, anchor_block_id: anchor, direction: d.split === "down" ? "vertical" : "horizontal", side: "after" }, from);
+        } else if (d.type === "new_tab") {
+          const to = typeof d.workspace_id === "string" && d.workspace_id ? d.workspace_id : from;
+          const w = await alone();
+          if (to !== from) await api("session.transfer_window", { window_id: w, to_session_id: to }, from);
+        } else if (d.type === "new_workspace") {
+          const s = await newSession(at.cwd, d.label);
+          const w = await alone();
+          await api("session.transfer_window", { window_id: w, to_session_id: s.session_id, focus: true }, from);
+          await run(["block", "close", "-s", s.block, s.block]);
+        } else {
+          throw new GatewayError("invalid_params", "destination.type must be tab, new_tab or new_workspace");
+        }
+        return { type: "pane_moved", move_result: { pane: await one(id, "pane") } };
       }
       // An agent typed into a shell, as the owner would: their PATH and shell functions apply.
       // spawn_agent retries the two codes while a new pane's shell starts.
