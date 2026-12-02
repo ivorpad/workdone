@@ -183,6 +183,8 @@ describe("rexSubscribe over `rex events --all --json`", () => {
       line("block:01a2-aaaa-0001", "title_changed", { title: "x" }),
       line("block:01a2-bbbb-0002", "program_status_changed", { id: "", record: { state: "working" }, reason: "report" }),
       line("block:01a2-aaaa-0001", "program_status_changed", { id: "", record: { state: "done" }, reason: "report" }),
+      // The same state again with only a new message: no second event.
+      line("block:01a2-aaaa-0001", "program_status_changed", { id: "", record: { state: "done", msg: "still done" }, reason: "report" }),
       line("block:01a2-bbbb-0002", "child_exited", { exit_code: 0 }),
       "not json",
     ];

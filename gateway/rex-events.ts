@@ -20,31 +20,51 @@ export function subscriberOf(rex: RexCall): Subscribe | undefined {
   return typeof s === "function" ? s : undefined;
 }
 
-export const translate = (e: any): any | null => {
-  const inner = e?.payload?.event;
-  if (e?.type !== "session_event" || !inner) return null;
-  if (inner.type === "block_closed") return { event: "pane.closed", data: { pane_id: inner.payload?.block_id } };
-  if (inner.type !== "block_event") return null;
-  const b = inner.payload;
-  const pane_id = b?.block_id;
-  switch (b?.name) {
-    case "program_status_changed":
-    case "program_status_removed":
-      return { event: "pane.agent_status_changed", data: { pane_id } };
-    case "child_exited":
-      return { event: "pane.exited", data: { pane_id } };
-    case "process_changed":
-      return { event: "pane.agent_detected", data: { pane_id } };
-    default:
-      return null;
-  }
-};
+// Rex sends program_status_changed for every report, even one that changes only its
+// message, and process_changed on every cd. The watcher reads every agent again on each
+// event, so only a change of state (or kind) and a new foreground process pass.
+export function translator() {
+  const states = new Map<string, string>();
+  const programs = new Map<string, number | null>();
+  return (e: any): any | null => {
+    const inner = e?.payload?.event;
+    if (e?.type !== "session_event" || !inner) return null;
+    if (inner.type === "block_closed") return { event: "pane.closed", data: { pane_id: inner.payload?.block_id } };
+    if (inner.type !== "block_event") return null;
+    const b = inner.payload;
+    const pane_id = b?.block_id;
+    switch (b?.name) {
+      case "program_status_changed": {
+        const key = `${pane_id}\n${b.payload?.id ?? ""}`;
+        const now = `${b.payload?.record?.state ?? ""}/${b.payload?.record?.kind ?? ""}`;
+        if (states.get(key) === now) return null;
+        states.set(key, now);
+        return { event: "pane.agent_status_changed", data: { pane_id } };
+      }
+      case "program_status_removed":
+        for (const id of Array.isArray(b.payload?.ids) ? b.payload.ids : []) states.delete(`${pane_id}\n${id}`);
+        return { event: "pane.agent_status_changed", data: { pane_id } };
+      case "child_exited":
+        return { event: "pane.exited", data: { pane_id } };
+      case "process_changed": {
+        const pid = typeof b.payload?.foreground?.pid === "number" ? b.payload.foreground.pid : null;
+        if (programs.has(pane_id) && programs.get(pane_id) === pid) return null;
+        programs.set(pane_id, pid);
+        return { event: "pane.agent_detected", data: { pane_id } };
+      }
+      default:
+        return null;
+    }
+  };
+}
+
 export const rexSubscribe = (rexBin: string): Subscribe => async (subscriptions) => {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("REX_")) env[k] = v;
   const named = new Set(subscriptions.filter((s) => s.type === "pane.agent_status_changed" && isRexId(s.pane_id)).map((s) => s.pane_id as string));
   const types = new Set(subscriptions.map((s) => s.type as string));
   const wanted = (e: any) => types.has(e.event) && (e.event !== "pane.agent_status_changed" || !named.size || named.has(e.data.pane_id));
+  const translate = translator();
   const proc = Bun.spawn([rexBin, "--autostart=false", "events", "--all", "--json"], { stdout: "pipe", stderr: "ignore", stdin: "ignore", env });
   const queue: any[] = [];
   let ended = false;
