@@ -71,17 +71,19 @@ export function kindOf(fg: Fg | null, status: StatusRecord[]): string | null {
   return typeof app === "string" ? APP_KINDS[app.toLowerCase()] ?? null : null;
 }
 
-// Cursor's screen while it works: a spinner line and "ctrl+c to stop" next to its input.
-const CURSOR_WORKING = /ctrl\+c to stop/;
+// A CLI that reports no status to Rex (Cursor, Codex before about 0.170) is read off its
+// screen: while it works it offers to stop, "esc to interrupt" (Codex, Claude Code) or
+// "ctrl+c to stop" (Cursor).
+const WORKING_SCREEN = /esc to interrupt|ctrl\+c to stop/i;
 
 // Rex's words are idle, working, done, blocked and error. done is a finished turn nobody
 // has looked at; error is a turn that ended on one, also finished. A CLI that reports
-// nothing is read off its screen (Cursor) or unknown.
+// nothing is read off its screen, else unknown.
 export function statusOf(kind: string | null, status: StatusRecord[], screen?: string): string {
   const s = rootStatus(status)?.state;
   if (s === "idle" || s === "working" || s === "blocked" || s === "done") return s;
   if (s === "error") return "done";
-  if (kind === "cursor" && typeof screen === "string") return CURSOR_WORKING.test(screen) ? "working" : "idle";
+  if (kind && typeof screen === "string") return WORKING_SCREEN.test(screen) ? "working" : "idle";
   return "unknown";
 }
 

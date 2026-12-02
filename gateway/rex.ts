@@ -17,7 +17,7 @@ import { hostname } from "node:os";
 import { claudeSessionOf, cursorSessionOf, startedAt } from "./agent-sessions.ts";
 import { AGENT_CLIS, AGENT_NAME_RE, GatewayError, type GatewayConfig, type RexCall } from "./config.ts";
 import { addWorktree, listWorktrees, removeWorktree } from "./git-worktrees.ts";
-import { isRexId, processGroup, rexRecord, rootStatus, runsShell, vtToAnsi, type BlockFacts, type Proc, type SessionOf, type StatusRecord } from "./rex-records.ts";
+import { isRexId, kindOf, processGroup, rexRecord, rootStatus, runsShell, vtToAnsi, type BlockFacts, type Proc, type SessionOf, type StatusRecord } from "./rex-records.ts";
 import { findRex, pool, rexCli, type RexRun } from "./rex-cli.ts";
 import { rexSubscribe, type Subscribe } from "./rex-events.ts";
 import { StateStore } from "./state.ts";
@@ -87,8 +87,8 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
       blockCall(b.block_id, "title").catch(() => null),
     ]);
     const out: BlockFacts = { ...b, fg: p?.foreground ?? null, status: (st?.records ?? []) as StatusRecord[], title: typeof t?.title === "string" ? t.title : "" };
-    // Cursor reports no status: its screen says whether it works.
-    if (!out.status.length && out.fg && /cursor-agent/.test(`${out.fg.argv0} ${out.fg.script}`)) out.screen = await screen(b.block_id, "visible").catch(() => "");
+    // A CLI that reports no status: its screen says whether it works.
+    if (!out.status.length && kindOf(out.fg, out.status)) out.screen = await screen(b.block_id, "visible").catch(() => "");
     return out;
   };
   const records = async (timeoutMs?: number) => (await blocks(timeoutMs)).map((b) => rexRecord(b, session));
@@ -127,7 +127,7 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
   const status = async (block: string) => {
     const [p, st] = await Promise.all([blockCall(block, "process"), blockCall(block, "program_status").catch(() => null)]);
     const r = rexRecord({ block_id: block, label: null, session_id: "", session_label: null, window_id: "", window_label: null, focused: false, fg: p?.foreground ?? null, status: st?.records ?? [], title: "" }, session);
-    if (r.agent === "cursor") return rexRecord({ block_id: block, label: null, session_id: "", session_label: null, window_id: "", window_label: null, focused: false, fg: p?.foreground ?? null, status: [], title: "", screen: await screen(block, "visible") }, session).agent_status ?? "unknown";
+    if (r.agent && !(st?.records ?? []).length) return rexRecord({ block_id: block, label: null, session_id: "", session_label: null, window_id: "", window_label: null, focused: false, fg: p?.foreground ?? null, status: [], title: "", screen: await screen(block, "visible") }, session).agent_status ?? "unknown";
     return r.agent ? r.agent_status ?? "unknown" : "gone";
   };
   // Until the agent's status is one of `until`, or the time is up.
@@ -203,7 +203,7 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
         // What Rex knows that decided the status: the CLI's own reports and the foreground program.
         const a = await agentRec(params.target);
         const [p, st] = await Promise.all([blockCall(a.pane_id, "process"), blockCall(a.pane_id, "program_status")]);
-        return { type: "agent_explain", explain: { status: a.agent_status, source: st?.records?.length ? "osc7501" : a.agent === "cursor" ? "screen" : "none", root: rootStatus(st?.records ?? []), records: st?.records ?? [], foreground: p?.foreground ?? null } };
+        return { type: "agent_explain", explain: { status: a.agent_status, source: st?.records?.length ? "osc7501" : "screen", root: rootStatus(st?.records ?? []), records: st?.records ?? [], foreground: p?.foreground ?? null } };
       }
       case "pane.get":
         return { type: "pane_info", pane: await one(paneId(params), "pane") };
