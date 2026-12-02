@@ -380,7 +380,7 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
         return method === "agent.rename" ? { type: "agent_renamed", agent: await agentRec(id) } : { type: "pane_renamed", pane: await one(id, "pane") };
       }
       case "workspace.rename":
-        await run(["session", "rename", "-s", String(params.workspace_id), String(params.label ?? "")]);
+        await api("session.set_label", { label: String(params.label ?? "") }, String(params.workspace_id));
         return { type: "ok" };
       case "tab.rename": {
         const id = String(params.tab_id ?? "");
@@ -443,16 +443,17 @@ export function rexBackend(run: RexRun, opts: RexOpts = {}): RexCall & { subscri
   // A client with Remote Control off refuses; the focus inside Rex still happened.
   const showOnApp = async (sessionId: string, windowId?: string) => {
     const clients: any[] = (await api("client.list").catch(() => null))?.clients ?? [];
-    const apps = clients.filter((c) => c.kind === "app");
+    // client.list puts what an app says about itself (kind, label: the Mac's name) under info.
+    const apps = clients.filter((c) => c.info?.kind === "app");
     const me = (opts.machineName ?? machineName)();
-    const mine = apps.filter((c) => c.label === me);
+    const mine = apps.filter((c) => c.info?.label === me);
     const targets = mine.length ? mine : apps.length === 1 ? apps : [];
     if (!targets.length) return { shown: false, reason: "no Rex app client of this machine is connected" };
     const errors: string[] = [];
     for (const c of targets) {
       await run(["-C", c.client_id, "do", "session.select", `session_id=${sessionId}`, ...(windowId ? [`window_id=${windowId}`] : [])]).catch((err) => errors.push(String((err as Error).message).slice(0, 200)));
     }
-    return errors.length ? { shown: false, reason: errors[0] } : { shown: true, clients: targets.map((c) => c.label ?? c.client_id) };
+    return errors.length ? { shown: false, reason: errors[0] } : { shown: true, clients: targets.map((c) => c.info?.label ?? c.client_id) };
   };
 
   return Object.assign(call, { subscribe: rexSubscribe(opts.bin ?? "rex") });
