@@ -1,6 +1,6 @@
 ---
 name: workdone
-description: Check on, prompt and coordinate the coding agents, terminal panes, files and shell on the user's machines (the Mac and the OVH server) through Rex. Use when the user mentions WorkDone, Rex, their Mac or OVH agents or workers, a pane, tab, workspace or agent by name, asks what their agents are doing, to prompt or start one, to run a command or a to read or save a file on those machines, to do something on a website in their signed-in browser, or to get a Jev judgment.
+description: Check on, prompt and coordinate the coding agents, terminal panes, files and shell on the user's machines (the Mac and the OVH server) through Rex. Use when the user mentions WorkDone, Rex, their Mac or OVH agents or workers, a pane, tab, workspace or agent by name, asks what their agents are doing, to prompt or start one, to run a command or a to read or save a file on those machines, to do something on a website in their signed-in browser or see what it shows, or to get a Jev judgment.
 ---
 
 # WorkDone
@@ -203,12 +203,12 @@ Everything a tool returns lands in this conversation. Ask for the part you need:
 
 ## Browser and Jev (on `ovh`)
 
-`ovh` runs one persistent Chromium that holds the user's signed-in sessions. The user watches it through a viewer on their tailnet.
+`ovh` runs one persistent Chromium that holds the user's signed-in sessions, on a desktop the user watches through a viewer on their tailnet. `browse` runs goals in it with Jev. To look at it or click, type and scroll in it yourself, use screen-relay through `exec` (the screen-relay skill).
 
 - `browse` with `machine: "ovh"`, a `url`, `goals` and a short `label` starts a run and returns its `id` at once. Goals run in order in the same tab. Give each goal one outcome and a stop rule ("as soon as the order page is showing you are DONE"). The user gets a phone notification when the run ends, so tell them that and stop; don't poll. Every step is a paid model call.
 - `browse_status` with the `id` shows the state (`running`, `done`, `blocked`, `failed`, `stopped`, `lost`), each goal's status and final URL, and the end of the step log. DONE is the model's claim, so check `final_pages` (each goal's last URL, title and visible text) before telling the user it worked. `failed` is a setup error: the log line says what. `browse_stop` ends a run that went wrong.
 - `browse` refuses on machines without a browser; `bridge_status` shows `capabilities.browser`. For anything `browse` doesn't cover, `exec` with `cwd: "~/src/jev-browser"` still runs `jev-browser run URL "GOAL" --json --trace FILE` directly, but it blocks until the run ends.
-- Jev can't see inside iframes. A consent or login dialog covering the page makes a run stall with 0 steps. Ask the user to clear it once in the viewer. The profile keeps that choice.
+- Jev can't see inside iframes. A consent or login dialog covering the page makes a run stall with 0 steps. Clear a consent dialog with screen-relay (most private choice); a login is for the user to do in the viewer. The profile keeps both.
 - `jev-judge` makes one Jev judgment without a browser: `exec` on `ovh` with `cwd: "~/src/jev-browser"`, and pipe `{"state": {...}, "questions": {"name": {"type": "choice" | "score", "instructions": "...", "criteria": ...}}}` in through `stdin`. For `choice`, `criteria` maps each option to a description. For `score` it is an ordered list of 2 to 10 levels, low to high. A wrong shape doesn't error, it flattens the answer, so follow this shape exactly.
 - Copying a site's login from the Mac's Chrome into this browser runs on `mac`: `python3 ~/src/tries/2026-08-19-agent-computer/deploy/ovh/ovh_session.py import --domains example.com --verify-url URL --expect "text only a signed-in page shows"`. It moves live credentials, so only run it for domains the user named, and report the verdict it prints.
 

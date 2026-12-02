@@ -478,7 +478,7 @@ export const TOOLS: Record<string, ToolDef> = {
   browse: {
     title: "Browser run",
     description:
-      "Start a Jev browser run in the persistent signed-in browser (machine ovh, where browser is on in bridge_status) and return its id at once. Goals run in order in one tab; give each one outcome and a stop rule. The owner gets a phone notification when the run ends, so say that and stop instead of polling. Every step is a paid model call. DONE is the model's claim: check the final URL and page text with browse_status before telling the user it worked.",
+      "Start a Jev browser run in the persistent signed-in browser (machine ovh, where browser is on in bridge_status) and return its id at once. Goals run in order in one tab; give each one outcome and a stop rule. The owner gets a phone notification when the run ends, so say that and stop instead of polling. Every step is a paid model call. DONE is the model's claim: check the final URL and page text with browse_status before telling the user it worked. To see or operate that browser yourself (a screenshot, a few clicks, a dialog or consent banner that stalls a run), use exec on ovh with `docker exec desktop screen-relay screenshot|click|type|key|scroll|clipboard`, as the screen-relay skill says; `docker exec desktop screen-relay skills get core` prints the CLI's own guide.",
     input: {
       url: z.string().describe("http(s) page to open first."),
       goals: z.array(z.string().min(1)).min(1).max(10).describe("One outcome per goal, e.g. 'Open the latest order. As soon as the order page is showing you are DONE.'"),
